@@ -1320,7 +1320,7 @@ const Logic = (function () {
     const srcText = o => o ? Object.keys(o).sort().map(d => fmtDay(d) + ' ' + r1(o[d])).join(', ') : '';
     const key = (c, sl) => c + '|' + sl;
     s.production.forEach(e => {
-      if (e.shop !== shop || e.date < from || e.date > to) return;
+      if (e.auto || e.shop !== shop || e.date < from || e.date > to) return;
       if (e.other) { const k = erpTokens(e.item).join(' '); if (k) { (otherMade[k] = otherMade[k] || { name: e.item, qty: 0 }).qty += e.qty; } return; }
       if (e.model) { const k = key(e.flavor || e.cake || e.item, '1 Kg'); made[k] = (made[k] || 0) + e.qty * (e.weight || 1); srcAdd(k, e.date, e.qty * (e.weight || 1)); return; }
       if (e.cake && e.size) { const k = key(e.cake, e.size); made[k] = (made[k] || 0) + e.qty; srcAdd(k, e.date, e.qty); }
@@ -1364,7 +1364,7 @@ const Logic = (function () {
   // purchase report vs app, day by day: value of cakes made (report) against value of production entered in the app
   function dayCheck(s, rep) {
     const pd = appProdDates(s, rep.shop), au = appProdDates(s, rep.shop, true), av = {}, by = {};
-    s.production.forEach(e => { if (e.shop === rep.shop && !e.model && !e.other) av[e.date] = (av[e.date] || 0) + e.qty * (e.price || 0); });
+    s.production.forEach(e => { if (e.shop === rep.shop && !e.model && (!e.other || e.auto)) av[e.date] = (av[e.date] || 0) + e.qty * (e.price || 0); });
     (rep.days || []).forEach(d => { const o = by[d.date] || (by[d.date] = { erp: 0, row: d.row || 0 }); o.erp += d.prod; });
     const out = [];
     erpDays(rep.from, rep.to).forEach(dt => {
@@ -1398,7 +1398,7 @@ const Logic = (function () {
     return { days: days, limit: lim, cons: tc, prod: tp, pct: tp > 0 ? Math.round(tc / tp * 1000) / 10 : 0, profit: Math.round(tp - tc), high: days.filter(d => d.high), top: top };
   }
   // ---- ERP reports -> app records (flagged auto:'erp'; never touch real entries; same input = same ids, so uploading again changes nothing) ----
-  const ERP_CUTOFF = '2026-11-28', ERP_QSTART = '2026-10-01';
+  const ERP_CUTOFF = '2026-11-29', ERP_QSTART = '2026-10-01';
   function erpCutoff(s) { const v = s && s.settings && s.settings.erpCutoff; return /^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : ERP_CUTOFF; }
   function hashId(str) {
     const hs = [];
@@ -1408,82 +1408,58 @@ const Logic = (function () {
   }
   function weekStart(d) { return addDays(d, -((parse(d).getDay() + 6) % 7)); }
   function parseErpAll(sheets) { const out = []; for (const sh of sheets) { const rows = sh.rows || sh; const a = parseSalesRows(rows) || parsePurchaseRows(rows); if (a) out.push(a); } return out; }
+  function erpSheetInfo(fname, sheets, found) {
+    const out = [];
+    sheets.forEach((sh, i) => {
+      const rows = sh.rows || sh, rp = parseSalesRows(rows) || parsePurchaseRows(rows), head = fname + ' · sheet ' + (i + 1) + ' (' + rows.length + ' rows): ';
+      if (rp) { out.push(head + (rp.kind === 'sales' ? 'Sales report, ' + rp.items.length + ' items' : 'Purchase report, ' + rp.days.length + ' days') + ' · branch ' + (rp.branch || '?') + ' = ' + (rp.shop || 'unknown shop') + ' · ' + (rp.from || '?') + ' to ' + (rp.to || '?')); return; }
+      out.push(head + 'NOT recognised. First rows:');
+      let n = 0; for (let k = 0; k < rows.length && n < 10; k++) { const c = Array.from(rows[k] || [], x => erpText(x)).filter(Boolean); if (!c.length) continue; out.push('  row ' + (k + 1) + ': ' + c.slice(0, 8).map(x => x.slice(0, 18)).join(' | ')); n++; }
+      const hi = rows.findIndex(r => /\bitem\b/i.test(Array.from(r || [], x => erpText(x)).join(' ')));
+      if (hi >= 10) out.push('  row ' + (hi + 1) + ' (header?): ' + Array.from(rows[hi] || [], x => erpText(x)).filter(Boolean).slice(0, 10).map(x => x.slice(0, 16)).join(' | '));
+    });
+    if (!sheets.length) out.push(fname + ': no sheet found in this file');
+    return out;
+  }
   function erpPurDays(mine) {
     const dm = {};
     mine.filter(r => r.kind === 'purchase').sort((a, b) => a.at - b.at).forEach(r => { (r.data.days || []).forEach(d => { dm[d.date + '|' + d.section + '|' + (d.batch || '')] = { d: d, at: r.at, date: d.date }; }); });
     return Object.keys(dm).map(k => dm[k]);
   }
-  function erpProdMap(mine) { const m = {}; erpPurDays(mine).forEach(x => { m[x.date] = (m[x.date] || 0) + (x.d.prod || 0); }); return m; }
-  // a Sales report that covers many weeks is cut into Monday-Sunday pieces; each piece gets a share in proportion to the cakes made (Purchase Report), or to the number of days
-  function erpSegs(r, pm) {
-    const segs = []; let d = r.from;
-    while (d <= r.to && segs.length < 80) { const e = addDays(weekStart(d), 6); segs.push({ from: d, to: e > r.to ? r.to : e }); d = addDays(segs[segs.length - 1].to, 1); }
-    segs.forEach(sg => { sg.w = erpDays(sg.from, sg.to).reduce((a, x) => a + (pm[x] || 0), 0); });
-    if (!segs.some(sg => sg.w > 0)) segs.forEach(sg => { sg.w = erpDays(sg.from, sg.to).length; });
-    const tot = segs.reduce((a, sg) => a + sg.w, 0); segs.forEach(sg => { sg.share = tot > 0 ? sg.w / tot : 1 / segs.length; });
-    return segs;
-  }
-  function erpSplit(qty, shares) {
-    if (shares.length === 1) return [r1(qty)];
-    const units = Math.floor(qty + 1e-9), frac = qty - units, raw = shares.map(x => x * units), base = raw.map(Math.floor);
-    let rem = units - base.reduce((a, b) => a + b, 0); const ord = raw.map((x, i) => [x - base[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
-    for (let i = 0; rem > 0 && i < ord.length; i++, rem--) base[ord[i][1]]++;
-    let mx = 0; shares.forEach((x, i) => { if (x > shares[mx]) mx = i; });
-    return base.map((x, i) => r1(x + (i === mx ? frac : 0)));
-  }
-  function erpPickSales(mine, cutoff) {
-    const picked = [], skipped = [];
-    mine.filter(r => r.kind === 'sales').sort((a, b) => b.at - a.at).forEach(r => {
-      const tag = { kind: 'Sales', from: r.from, to: r.to };
-      if (r.to > cutoff) { skipped.push(Object.assign(tag, { why: 'ends after ' + fmtDay(cutoff) + ', so it is only compared with the app' })); return; }
-      if (picked.find(p => p.from <= r.to && p.to >= r.from)) { skipped.push(Object.assign(tag, { why: 'overlaps a newer Sales report of the same shop' })); return; }
-      picked.push(r);
+  const ERP_PROD_NAME = 'Cakes made (value, from Purchase Report)';
+  // per day, newest report wins for the same day + section + batch
+  function erpDayRows(mine) {
+    const by = {};
+    erpPurDays(mine).forEach(x => {
+      const o = by[x.date] || (by[x.date] = { date: x.date, cons: 0, prod: 0, good: 0, items: {}, at: 0, row: x.d.row || 0 });
+      o.cons += x.d.cons || 0; o.prod += x.d.prod || 0; o.good += x.d.good || 0; if (x.at > o.at) o.at = x.at;
+      (x.d.items || []).forEach(i => { const nm = String(i.name).trim().replace(/\s+/g, ' '); if (!nm || !(i.qty > 0)) return; const t = o.items[nm] || (o.items[nm] = { q: 0, a: 0 }); t.q += i.qty; t.a += i.amt || 0; });
     });
-    return { picked: picked, skipped: skipped };
+    return by;
   }
   function erpPlan(s, reps, shop, cutoff) {
-    const out = { prod: [], pur: [], cons: [], skipped: [], unmatched: 0 };
-    const realMap = list => { const m = {}; list.forEach(e => { if (e.shop === shop && !e.auto) erpDays(e.date, e.spanTo || e.date).forEach(d => { m[d] = 1; }); }); return m; };
+    const out = { prod: [], pur: [], cons: [], skipped: [], notes: [] };
+    const realMap = list => { const m = {}; list.forEach(e => { if (e.shop === shop && !e.auto) m[e.date] = 1; }); return m; };
     const rp = realMap(s.production), rc = Object.assign({}, realMap(s.consumption), realMap(s.purchase));
-    const mine = reps.filter(r => r.shop === shop), pk = erpPickSales(mine, cutoff), pm = erpProdMap(mine);
-    pk.skipped.forEach(k => out.skipped.push(k));
-    pk.picked.forEach(r => {
-      const segs = erpSegs(r, pm), agg = {};
-      (r.data.items || []).forEach(it => { const m = matchErpItem(it); if (!m) { out.unmatched++; return; } if (!(it.qty > 0)) return; const k = m.cake + '|' + m.slot; agg[k] = (agg[k] || 0) + it.qty; });
-      const blocked = segs.map(sg => erpDays(sg.from, sg.to).filter(d => rp[d]).length);
-      blocked.forEach((n, i) => { if (n) out.skipped.push({ kind: 'Sales', from: segs[i].from, to: segs[i].to, why: 'not filled, because the app already has real production on ' + n + ' day(s) of these dates' }); });
-      Object.keys(agg).sort().forEach(k => {
-        const p = k.split('|'), pr = PRICES[p[0]], parts = erpSplit(agg[k], segs.map(sg => sg.share));
-        segs.forEach((sg, i) => {
-          if (blocked[i] || !(parts[i] > 0)) return;
-          const e = { id: hashId('P|' + shop + '|' + sg.from + '|' + k), date: sg.from, spanTo: sg.to, shop: shop, item: p[0] + ' (' + p[1] + ')', cake: p[0], size: p[1], price: p[1] === '1 Kg' ? pr[0] : pr[1], qty: parts[i], unit: 'pcs', by: 'ERP import', at: r.at, auto: 'erp' };
-          if (segs.length > 1) e.est = true;
-          out.prod.push(e);
-        });
+    const by = erpDayRows(reps.filter(r => r.shop === shop)); let late = 0, skipP = 0, skipC = 0;
+    Object.keys(by).sort().forEach(dt => {
+      const o = by[dt];
+      if (dt > cutoff) { late++; return; }
+      if (rp[dt]) skipP++; else if (o.prod > 0) out.prod.push({ id: hashId('P|' + shop + '|' + dt), date: dt, shop: shop, item: ERP_PROD_NAME, cake: ERP_PROD_NAME, size: 'pcs', other: true, qty: Math.round(o.prod * 100) / 100, unit: '₹', price: 1, by: 'ERP import', at: o.at, auto: 'erp' });
+      if (rc[dt]) { skipC++; return; }
+      Object.keys(o.items).sort().forEach(nm => {
+        const t = o.items[nm], q = Math.round(t.q * 1000) / 1000, a = Math.round(t.a * 100) / 100, base = { date: dt, shop: shop, item: nm, qty: q, unit: '', by: 'ERP import', at: o.at, auto: 'erp' };
+        out.pur.push(Object.assign({ id: hashId('B|' + shop + '|' + dt + '|' + nm) }, base, { from: 'ERP Purchase Report', amount: a, outside: false }));
+        out.cons.push(Object.assign({ id: hashId('C|' + shop + '|' + dt + '|' + nm) }, base, { cost: a }));
       });
     });
-    const wk = {}; let skipDays = 0, lateDays = 0;
-    erpPurDays(mine).forEach(x => {
-      if (x.date > cutoff) { lateDays++; return; }
-      if (rc[x.date]) { skipDays++; return; }
-      const w = weekStart(x.date), g = wk[w] || (wk[w] = { from: x.date, to: x.date, items: {}, at: 0 });
-      if (x.date < g.from) g.from = x.date; if (x.date > g.to) g.to = x.date; if (x.at > g.at) g.at = x.at;
-      (x.d.items || []).forEach(i => { const nm = String(i.name).trim().replace(/\s+/g, ' '); if (!nm || !(i.qty > 0)) return; const o = g.items[nm] || (g.items[nm] = { q: 0, a: 0 }); o.q += i.qty; o.a += i.amt || 0; });
-    });
-    if (skipDays) out.skipped.push({ kind: 'Purchase', from: '', to: '', why: skipDays + ' day(s) skipped because real purchase or used entries already exist for them' });
-    if (lateDays) out.skipped.push({ kind: 'Purchase', from: '', to: '', why: lateDays + ' day(s) after ' + fmtDay(cutoff) + ' are not imported' });
-    Object.keys(wk).sort().forEach(w => {
-      const g = wk[w];
-      Object.keys(g.items).sort().forEach(nm => {
-        const o = g.items[nm], q = Math.round(o.q * 1000) / 1000, a = Math.round(o.a * 100) / 100, base = { date: g.from, spanTo: g.to, shop: shop, item: nm, qty: q, unit: '', by: 'ERP import', at: g.at, auto: 'erp' };
-        out.pur.push(Object.assign({ id: hashId('B|' + shop + '|' + w + '|' + nm) }, base, { from: 'ERP Purchase Report', amount: a, outside: false }));
-        out.cons.push(Object.assign({ id: hashId('C|' + shop + '|' + w + '|' + nm) }, base, { cost: a }));
-      });
-    });
+    if (skipP) out.skipped.push({ kind: 'Production', why: skipP + ' day(s) left as entered: the app already has real production for them' });
+    if (skipC) out.skipped.push({ kind: 'Used', why: skipC + ' day(s) left as entered: the app already has real purchase or used entries for them' });
+    if (late) out.notes.push(late + ' day(s) after ' + fmtDay(cutoff) + ' are not put into the app. They are only checked against what is entered.');
     return out;
   }
   function erpApply(s, u, reps, shop, cutoff) {
-    const pl = erpPlan(s, reps, shop, cutoff), sig = e => JSON.stringify([e.date, e.spanTo, e.qty, e.price, e.amount, e.cost, e.item]); let changed = 0;
+    const pl = erpPlan(s, reps, shop, cutoff), sig = e => JSON.stringify([e.date, e.qty, e.price, e.amount, e.cost, e.item, e.unit]); let changed = 0;
     [['production', pl.prod], ['purchase', pl.pur], ['consumption', pl.cons]].forEach(pair => {
       const kind = pair[0], list = pair[1], old = new Map(), keep = new Set();
       s[kind].forEach(e => { if (e.auto === 'erp' && e.shop === shop) old.set(e.id, e); });
@@ -1493,26 +1469,50 @@ const Logic = (function () {
       s[kind].length = 0; rest.forEach(e => s[kind].push(e));
       list.forEach(n => { if (!keep.has(n.id)) { s[kind].push(n); changed++; } });
     });
-    if (changed) log(s, u, 'ERP import ' + shop + ': ' + pl.prod.length + ' cake lines in Production, ' + pl.pur.length + ' items in Purchase and Used');
+    if (changed) log(s, u, 'ERP import ' + shop + ': ' + pl.prod.length + ' days in Production, ' + pl.pur.length + ' item lines in Purchase and Used');
     return { changed: changed, prod: pl.prod.length, pur: pl.pur.length, skipped: pl.skipped.length };
   }
+  // day by day: the report against what the app has (imported days equal the report; days you entered yourself are really checked)
+  function erpDaily(s, reps, shop, limit, cutoff) {
+    const by = erpDayRows(reps.filter(r => r.shop === shop)), realP = {}, realC = {};
+    s.production.forEach(e => { if (e.shop === shop && !e.auto) realP[e.date] = 1; });
+    s.consumption.forEach(e => { if (e.shop === shop && !e.auto) realC[e.date] = 1; });
+    return Object.keys(by).sort().reverse().map(dt => {
+      const o = by[dt], fc = foodCost(s, [shop], dt, dt), src = realP[dt] || realC[dt] || (cutoff && dt > cutoff) ? 'entered' : 'imported';
+      const made = Math.round(o.prod), used = Math.round(o.cons), pct = o.prod > 0 ? Math.round(o.cons / o.prod * 1000) / 10 : 0;
+      const am = Math.round(fc.value), au = Math.round(fc.cost);
+      const dm = made > 0 ? Math.abs(am - made) / made : (am > 0 ? 1 : 0), du = used > 0 ? Math.abs(au - used) / used : (au > 0 ? 1 : 0);
+      const st = src === 'imported' ? 'ok' : (made > 0 && am === 0) ? 'nomade' : (used > 0 && au === 0 && realP[dt]) ? 'noused' : (dm > 0.15 || du > 0.15) ? 'diff' : 'ok';
+      return { date: dt, made: made, used: used, pct: pct, high: o.prod > 0 && pct > limit, good: Math.round(o.good * 100) / 100, appMade: am, appUsed: au, appPct: fc.value > 0 ? Math.round(fc.pct * 10) / 10 : 0, src: src, st: st, row: o.row };
+    });
+  }
+  function erpLatest(reps) { let m = ''; reps.forEach(r => { if (r.kind === 'purchase') (r.data.days || []).forEach(d => { if (d.date > m) m = d.date; }); }); return m; }
   function erpWeekly(s, reps, shop, cutoff, limit) {
-    const q0 = ERP_QSTART, weeks = []; let w = weekStart(q0);
-    while (w <= cutoff && weeks.length < 60) { const e = addDays(w, 6); weeks.push({ from: w < q0 ? q0 : w, to: e > cutoff ? cutoff : e }); w = addDays(w, 7); }
-    const mine = reps.filter(r => r.shop === shop), days = erpPurDays(mine), pk = erpPickSales(mine, cutoff), pm = erpProdMap(mine);
+    const q0 = ERP_QSTART, last = erpLatest(reps.filter(r => r.shop === shop)) || cutoff, end = last > cutoff ? last : cutoff, weeks = []; let w = weekStart(q0);
+    while (w <= end && weeks.length < 80) { const e = addDays(w, 6); weeks.push({ from: w < q0 ? q0 : w, to: e > end ? end : e }); w = addDays(w, 7); }
+    const mine = reps.filter(r => r.shop === shop), by = erpDayRows(mine), sales = mine.filter(r => r.kind === 'sales');
     weeks.forEach(wk => {
-      const by = {}; days.filter(x => x.date >= wk.from && x.date <= wk.to).forEach(x => { const o = by[x.date] || (by[x.date] = { c: 0, p: 0 }); o.c += x.d.cons; o.p += x.d.prod; });
-      const ds = Object.keys(by); wk.nDays = ds.length; wk.cons = ds.reduce((a, k) => a + by[k].c, 0); wk.made = ds.reduce((a, k) => a + by[k].p, 0);
-      wk.high = ds.filter(k => by[k].p > 0 && by[k].c / by[k].p * 100 > limit).length;
-      wk.pct = wk.made > 0 ? Math.round(wk.cons / wk.made * 1000) / 10 : 0;
-      wk.sold = 0; wk.hasSales = false; wk.est = false;
-      pk.picked.forEach(r => { const tot = (r.data.items || []).reduce((a, i) => a + (i.amt || 0), 0); const segs = erpSegs(r, pm); segs.forEach(sg => { if (sg.from >= wk.from && sg.from <= wk.to) { wk.sold += tot * sg.share; wk.hasSales = true; if (segs.length > 1) wk.est = true; } }); });
-      wk.hasPur = ds.length > 0;
+      const ds = Object.keys(by).filter(d => d >= wk.from && d <= wk.to);
+      wk.nDays = ds.length; wk.cons = ds.reduce((a, k) => a + by[k].cons, 0); wk.made = ds.reduce((a, k) => a + by[k].prod, 0);
+      wk.high = ds.filter(k => by[k].prod > 0 && by[k].cons / by[k].prod * 100 > limit).length;
+      wk.pct = wk.made > 0 ? Math.round(wk.cons / wk.made * 1000) / 10 : 0; wk.hasPur = ds.length > 0;
+      const ins = sales.filter(r => r.from >= wk.from && r.to <= wk.to); wk.hasSales = ins.length > 0;
+      wk.sold = ins.reduce((a, r) => a + (r.data.items || []).reduce((b, i) => b + (i.amt || 0), 0), 0);
       wk.app = foodCost(s, [shop], wk.from, wk.to);
     });
-    const t = { sold: 0, cons: 0, made: 0, high: 0 }; weeks.forEach(x => { x.sold = Math.round(x.sold); t.sold += x.sold; t.cons += x.cons; t.made += x.made; t.high += x.high; });
-    t.pct = t.made > 0 ? Math.round(t.cons / t.made * 1000) / 10 : 0; t.app = foodCost(s, [shop], q0, cutoff);
-    return { weeks: weeks, total: t, from: q0, to: cutoff };
+    const t = { cons: 0, made: 0, high: 0, days: 0 }; weeks.forEach(x => { t.cons += x.cons; t.made += x.made; t.high += x.high; t.days += x.nDays; });
+    t.pct = t.made > 0 ? Math.round(t.cons / t.made * 1000) / 10 : 0;
+    return { weeks: weeks, total: t, from: q0, to: end };
+  }
+  // the three shops side by side for the same dates (from the reports only, so all three are measured the same way)
+  function erpCompare(reps, from, to, limit) {
+    const rows = SHOPS.map(sh => {
+      const by = erpDayRows(reps.filter(r => r.shop === sh)), ds = Object.keys(by).filter(d => d >= from && d <= to);
+      const made = ds.reduce((a, k) => a + by[k].prod, 0), used = ds.reduce((a, k) => a + by[k].cons, 0), good = ds.reduce((a, k) => a + by[k].good, 0);
+      return { shop: sh, days: ds.length, made: Math.round(made), used: Math.round(used), good: Math.round(good * 100) / 100, pct: made > 0 ? Math.round(used / made * 1000) / 10 : 0, per100: made > 0 ? Math.round(used / made * 1000) / 10 : 0, profit: Math.round(made - used), perDay: ds.length ? Math.round(made / ds.length) : 0, high: ds.filter(k => by[k].prod > 0 && by[k].cons / by[k].prod * 100 > limit).length };
+    }).filter(r => r.days > 0);
+    const rank = rows.filter(r => r.made > 0).sort((a, b) => a.pct - b.pct);
+    return { rows: rows, best: rank, from: from, to: to };
   }
   const inr = n => '₹' + Math.round(n).toLocaleString('en-IN');
   function fmtDay(d) { const p = d.split('-'); return Number(p[2]) + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(p[1]) - 1]; }
@@ -1622,7 +1622,7 @@ const Logic = (function () {
     const build = list => { const m = new Map(); s.purchase.filter(e => e.date <= to && list.includes(e.shop) && e.amount != null && e.qty > 0).forEach(e => { const k = key(e); const t = m.get(k) || { q: 0, a: 0 }; t.q += e.qty; t.a += e.amount; m.set(k, t); }); return m; };
     const own = build(shops), all = build(SHOPS);
     let value = 0, cost = 0, priced = 0; const unpriced = [];
-    s.production.filter(e => !e.model && !e.other && e.date >= from && e.date <= to && shops.includes(e.shop)).forEach(e => { value += e.qty * (e.price || 0); });
+    s.production.filter(e => !e.model && (!e.other || e.auto === 'erp') && e.date >= from && e.date <= to && shops.includes(e.shop)).forEach(e => { value += e.qty * (e.price || 0); });
     const models = s.production.filter(e => e.model && e.date >= from && e.date <= to && shops.includes(e.shop)).length;
     s.consumption.filter(e => e.date >= from && e.date <= to && shops.includes(e.shop)).forEach(e => {
       const k = key(e), t = (own.get(k) && own.get(k).q > 0) ? own.get(k) : all.get(k);
@@ -1644,7 +1644,7 @@ const Logic = (function () {
   function monthRange(s) { const d = parse(s); return { from: ymd(new Date(d.getFullYear(), d.getMonth(), 1)), to: ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0)) }; }
   function addMonths(s, n) { const d = parse(s); return ymd(new Date(d.getFullYear(), d.getMonth() + n, 1)); }
 
-  return { SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
+  return { SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
 })();
 </script>
 
@@ -2525,7 +2525,7 @@ const Sync = (function () {
   // ---------- Icing chat: Icing teams and YMR only (Sales, HR and Bakery never see it) ----------
   let chat = { open: false, msgs: [], loaded: false, err: '', urls: {}, rec: null, sending: false };
   // ---------- Analysis (Master only): ERP Excel reports matched with the app ----------
-  let ana = { open: false, reps: [], loaded: false, err: '', view: '', busy: '', lines: [] };
+  let ana = { info: [], open: false, reps: [], loaded: false, err: '', view: '', busy: '', lines: [] };
   function anaLoad() { Sync.erpLoad().then(function (r) { ana.reps = r; ana.loaded = true; ana.err = ''; if (ana.open) anaDraw(); }).catch(function (e) { ana.err = msgOf(e); ana.loaded = true; if (ana.open) anaDraw(); }); }
   function anaOpen() { ana.open = true; ana.view = ''; anaDraw(); anaLoad(); }
   function anaStop() { try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { } }
@@ -2558,7 +2558,7 @@ const Sync = (function () {
     if (!dc.days.length) return h + anaLine('No day found in both the report and the app.', 'warn');
     dc.days.forEach(d => {
       const ref = d.row ? ' (report row ' + d.row + ')' : '';
-      h += d.st === 'auto' ? anaLine('📥 ' + L.fmtDay(d.date) + ': report made ' + L.inr(d.erp) + '. The app production for this day came from the imported Sales report (weekly total), so there is no day check.', 'ok') : d.st === 'noapp' ? anaLine('❌ ' + L.fmtDay(d.date) + ': report made ' + L.inr(d.erp) + ', but no production entered in the app' + ref + '.', 'bad')
+      h += d.st === 'auto' ? anaLine('📥 ' + L.fmtDay(d.date) + ': report made ' + L.inr(d.erp) + '. The app production for this day was filled from this report, so it matches by itself.', 'ok') : d.st === 'noapp' ? anaLine('❌ ' + L.fmtDay(d.date) + ': report made ' + L.inr(d.erp) + ', but no production entered in the app' + ref + '.', 'bad')
         : d.st === 'noerp' ? anaLine('⚠ ' + L.fmtDay(d.date) + ': app has production (' + L.inr(d.app) + '), but this day is not in the report.', 'warn')
         : anaLine((d.st === 'ok' ? '✅ ' : '⚠ ') + L.fmtDay(d.date) + ': report ' + L.inr(d.erp) + ', app ' + L.inr(d.app) + ' (' + (d.pct > 0 ? '+' : '') + d.pct + '%)' + (d.st === 'diff' ? ' — differs a lot' : '') + ref + '.', d.st === 'ok' ? 'ok' : 'warn');
     });
@@ -2578,26 +2578,53 @@ const Sync = (function () {
     if (ps.top.length) { h += '<div class="bgrp"><span>📦 Most material used (by money)</span></div>'; ps.top.forEach(t => { h += anaLine(t.name + ': ' + L.r1(t.qty) + ' for ' + L.inr(t.amt) + '.', ''); }); }
     return h;
   }
+  function anaTabs(act, cur) { return '<div class="three" style="margin-bottom:10px">' + ['YMR', 'NDD', 'Varkala'].map(sh => '<button class="btn' + (sh === cur ? ' primary' : '') + '" data-act="' + act + '" data-shop="' + sh + '">' + sh + '</button>').join('') + '</div>'; }
   function anaWeekHtml(shop) {
     const AS = Sync.state(), cut = L.erpCutoff(AS), limit = (AS.settings && AS.settings.foodCostLimit) || 30;
-    const wk = L.erpWeekly(AS, ana.reps, shop, cut, limit), pl = L.erpPlan(AS, ana.reps, shop, cut), t = wk.total;
-    let h = '<div class="three" style="margin-bottom:10px">' + ['YMR', 'NDD', 'Varkala'].map(sh => '<button class="btn' + (sh === shop ? ' primary' : '') + '" data-act="anaweek" data-shop="' + sh + '">' + sh + '</button>').join('') + '</div>';
+    const wk = L.erpWeekly(AS, ana.reps, shop, cut, limit), pl = L.erpPlan(AS, ana.reps, shop, cut), t = wk.total, dd = L.erpDaily(AS, ana.reps, shop, limit, cut);
+    let h = anaTabs('anaweek', shop);
     h += '<div style="display:flex;gap:8px;margin-bottom:8px"><button class="btn" data-act="anaspeakall">🔊 Read everything</button><button class="btn" data-act="anastop">⏹ Stop</button></div>';
-    h += '<div class="bgrp"><span>📋 Total so far</span></div>';
-    h += anaLine(shop + ' from ' + L.fmtDay(wk.from) + ' to ' + L.fmtDay(wk.to) + ': sold ' + L.inr(t.sold) + ', material used ' + L.inr(t.cons) + ' for cakes made worth ' + L.inr(t.made) + '. Food cost ' + t.pct + ' percent, the limit is ' + limit + ' percent.' + (t.high ? ' ' + t.high + ' day' + (t.high > 1 ? 's were' : ' was') + ' above the limit.' : ''), t.made > 0 && t.pct > limit ? 'bad' : t.made > 0 ? 'ok' : 'warn');
-    h += '<div class="bgrp"><span>📅 Week by week</span></div>';
-    if (wk.weeks.some(x => x.est)) h += '<div class="muted" style="margin:0 2px 8px">The Sales file covers many weeks, so sold and cakes in the app for each week are an estimate (shared by the cakes made each week in the Purchase Report). Used and made come exactly from the Purchase Report. Totals are exact.</div>';
+    if (!t.days) return h + '<div class="empty">No Purchase Report for ' + esc(shop) + ' yet. Upload it in Analysis.</div>' + anaInfoHtml();
+    h += '<div class="bgrp"><span>📋 Total (' + t.days + ' days)</span></div>';
+    h += anaLine(shop + ' from ' + L.fmtDay(wk.from) + ' to ' + L.fmtDay(wk.to) + ': cakes made ' + L.inr(t.made) + ', material used ' + L.inr(t.cons) + '. Food cost ' + t.pct + ' percent, the limit is ' + limit + ' percent.' + (t.high ? ' ' + t.high + ' day' + (t.high > 1 ? 's were' : ' was') + ' above the limit.' : ''), t.made > 0 && t.pct > limit ? 'bad' : t.made > 0 ? 'ok' : 'warn');
+    h += '<div class="bgrp"><span>📅 Day by day (newest first)</span></div>';
+    dd.forEach(x => {
+      const chk = x.src === 'entered' ? (x.st === 'ok' ? ' Entered in the app: matches.' : x.st === 'nomade' ? ' ⚠ Nothing entered in the app as production.' : x.st === 'noused' ? ' ⚠ No used material entered in the app.' : ' ⚠ Entered in the app: cakes ' + L.inr(x.appMade) + ', used ' + L.inr(x.appUsed) + ' — differs.') : '';
+      h += anaLine(L.fmtDay(x.date) + ': cakes made ' + L.inr(x.made) + ', used ' + L.inr(x.used) + ', food cost ' + x.pct + ' percent' + (x.high ? ' — HIGH' : '') + '.' + chk + (x.row ? ' (report row ' + x.row + ')' : ''), x.st !== 'ok' ? 'warn' : x.high ? 'bad' : 'ok');
+    });
+    h += '<div class="bgrp"><span>🗓 Week by week</span></div>';
     wk.weeks.forEach(x => {
-      const miss = [!x.hasSales ? 'no Sales report for this week' : '', !x.hasPur ? 'no Purchase Report for this week' : '', ].filter(Boolean).join(', ');
-      const base = L.fmtDay(x.from) + ' to ' + L.fmtDay(x.to) + ': ' + (x.hasSales ? 'sold ' + (x.est ? 'about ' : '') + L.inr(x.sold) : 'sold: not uploaded') + (x.hasPur ? ', used ' + L.inr(x.cons) + ', made ' + L.inr(x.made) + ', food cost ' + x.pct + ' percent' + (x.high ? ', ' + x.high + ' high day' + (x.high > 1 ? 's' : '') : '') : '') + '.';
-      const app = x.app.value > 0 && x.app.cost > 0 ? ' In the app: cakes ' + L.inr(x.app.value) + ', material ' + L.inr(x.app.cost) + (x.app.value > 0 ? ', ' + Math.round(x.app.pct * 10) / 10 + ' percent.' : '.') : '';
-      h += anaLine(base + app + (miss ? ' (' + miss + ')' : ''), x.hasPur && x.pct > limit ? 'bad' : miss ? 'warn' : 'ok');
+      if (!x.hasPur) return;
+      h += anaLine(L.fmtDay(x.from) + ' to ' + L.fmtDay(x.to) + ' (' + x.nDays + ' days): made ' + L.inr(x.made) + ', used ' + L.inr(x.cons) + ', food cost ' + x.pct + ' percent' + (x.high ? ', ' + x.high + ' high day' + (x.high > 1 ? 's' : '') : '') + (x.hasSales ? '. Sales report: sold ' + L.inr(x.sold) : '') + '.', x.pct > limit ? 'bad' : 'ok');
     });
     h += '<div class="bgrp"><span>📥 Put into the app</span></div>';
-    h += anaLine(pl.prod.length + ' cake lines are in Production and ' + pl.pur.length + ' items are in Purchase and Used for ' + shop + '. Entries are marked ERP import and each one covers a whole week.', pl.prod.length || pl.pur.length ? 'ok' : 'warn');
-    pl.skipped.forEach(k => { h += anaLine('Not imported' + (k.from ? ' (' + k.kind + ' ' + L.fmtDay(k.from) + ' to ' + L.fmtDay(k.to) + ')' : ' (' + k.kind + ')') + ': ' + k.why + '.', 'warn'); });
-    if (pl.unmatched) h += anaLine(pl.unmatched + ' report lines (pastries, jars, other items) are not menu cakes, so they are not put in Production.', '');
+    h += anaLine(pl.prod.length + ' days are in Production (value of cakes made) and ' + pl.pur.length + ' item lines are in Purchase and Used for ' + shop + '. Each line is for one day and is marked ERP import.', pl.prod.length || pl.pur.length ? 'ok' : 'warn');
+    pl.skipped.forEach(k => { h += anaLine('Not imported (' + k.kind + '): ' + k.why + '.', 'warn'); });
+    pl.notes.forEach(n => { h += anaLine(n, ''); });
     return h;
+  }
+  function anaCmpHtml() {
+    const AS = Sync.state(), limit = (AS.settings && AS.settings.foodCostLimit) || 30, last = L.erpLatest(ana.reps);
+    let h = '<div style="display:flex;gap:8px;margin-bottom:8px"><button class="btn" data-act="anaspeakall">🔊 Read everything</button><button class="btn" data-act="anastop">⏹ Stop</button></div>';
+    if (!last) return h + '<div class="empty">Upload the Purchase Report of the shops first.</div>';
+    const q0 = L.ERP_QSTART, r = ana.cmp || 'all', from = r === 'last7' ? L.addDays(last, -6) : r === 'last30' ? L.addDays(last, -29) : q0;
+    h += '<div class="three" style="margin-bottom:10px">' + [['all', 'Since 1 Oct'], ['last30', 'Last 30 days'], ['last7', 'Last 7 days']].map(b => '<button class="btn' + (b[0] === r ? ' primary' : '') + '" data-act="anacmpr" data-r="' + b[0] + '">' + b[1] + '</button>').join('') + '</div>';
+    const c = L.erpCompare(ana.reps, from, last, limit);
+    h += '<div class="bgrp"><span>🏁 ' + esc(L.fmtDay(from)) + ' to ' + esc(L.fmtDay(last)) + '</span></div>';
+    if (!c.rows.length) return h + '<div class="empty">No days in these dates.</div>';
+    c.best.forEach((x, i) => {
+      h += anaLine((['🥇', '🥈', '🥉'][i] || '') + ' ' + x.shop + ': made ' + L.inr(x.made) + ' in ' + x.days + ' days (' + L.inr(x.perDay) + ' a day), used ' + L.inr(x.used) + '. For every 100 rupees of cakes, material used is ' + x.per100 + ' rupees. Left after material: ' + L.inr(x.profit) + '.' + (x.high ? ' ' + x.high + ' day' + (x.high > 1 ? 's' : '') + ' above the limit.' : '') + (x.good ? ' Good qty in the report: ' + x.good + '.' : ''), x.pct > limit ? 'bad' : 'ok');
+    });
+    c.rows.filter(x => !(x.made > 0)).forEach(x => { h += anaLine(x.shop + ': no cakes made in the report for these dates.', 'warn'); });
+    if (c.best.length > 1) { const a = c.best[0], b = c.best[c.best.length - 1]; h += anaLine('Lowest food cost: ' + a.shop + ' (' + a.pct + ' percent). Highest: ' + b.shop + ' (' + b.pct + ' percent). Difference ' + Math.round((b.pct - a.pct) * 10) / 10 + ' points.', ''); }
+    return h;
+  }
+  function anaQHtml() {
+    return '<div class="bgrp"><span>❓ Questions for YMR</span></div><div class="bfeed">1. In the Purchase Report, what is the “Good” column — kilos of cake, or number of pieces? (Now it is shown as “Good qty”. With kilos, I can compare shops by kilos made.)<br>2. Does “Production” in the Purchase Report include pastries, jars and other items, or only cakes?<br>3. Does each Excel file also have a Sales sheet (cake-wise sold)? The box above shows what was found in every sheet.<br>Please answer these in the chat.</div>';
+  }
+  function anaInfoHtml() {
+    if (!ana.info || !ana.info.length) return '';
+    return '<div class="bgrp"><span>🔎 What I found in the last upload</span></div><div class="bfeed">' + ana.info.map(x => esc(x)).join('<br>') + '</div>';
   }
   function anaImport(shops) {
     if (!me || me.role !== 'master') return {};
@@ -2606,7 +2633,7 @@ const Sync = (function () {
     if (any) { save(); try { render(); } catch (e) { } }
     return res;
   }
-  function anaImportText(res) { return Object.keys(res).map(sh => sh + ': ' + res[sh].prod + ' cake lines → Production, ' + res[sh].pur + ' items → Purchase' + (res[sh].skipped ? ', ' + res[sh].skipped + ' not imported' : '')).join(' · '); }
+  function anaImportText(res) { return Object.keys(res).map(sh => sh + ': ' + res[sh].prod + ' days → Production, ' + res[sh].pur + ' item lines → Purchase and Used' + (res[sh].skipped ? ', ' + res[sh].skipped + ' not imported' : '')).join(' · '); }
   function anaDraw() {
     const root = $('#ana-root'); if (!root) return;
     if (!ana.open) { root.innerHTML = ''; return; }
@@ -2615,7 +2642,7 @@ const Sync = (function () {
     if (ana.err) { head = '<div class="chathead"><b>📊 Analysis</b><button class="ghost" data-act="anaclose" aria-label="Close">✕</button></div>'; list = '<div class="note">⚠ ' + esc(ana.err) + '<br>If this is the first time, YMR must run the analysis setup (SQL) once.</div>'; }
     else if (!ana.view) {
       head = '<div class="chathead"><b>📊 Analysis<small>Excel reports from the billing software · Master only</small></b><button class="ghost" data-act="anaclose" aria-label="Close">✕</button></div>';
-      list = '<input type="file" id="anaFile" accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" multiple style="display:none"><button class="btn primary" data-act="anapick">' + (ana.busy ? '⏳ ' + esc(ana.busy) : '⬆ Upload Excel report') + '</button><div class="muted" style="margin:6px 2px 10px">Upload “Sales Product Wise” and “Purchase Report” (.xlsx). The shop is read from the branch code (B5 YMR, B6 NDD, B8 Varkala) and the dates from the report. Upload as often as you like — each period is kept. After upload, the Sales go into Production and the Purchase Report goes into Purchase and Used (up to ' + L.fmtDay(L.erpCutoff(Sync.state())) + ').</div><div class="three" style="margin-bottom:10px">' + ['YMR', 'NDD', 'Varkala'].map(sh => '<button class="btn" data-act="anaweek" data-shop="' + sh + '">📅 ' + sh + '</button>').join('') + '</div>';
+      list = '<input type="file" id="anaFile" accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" multiple style="display:none"><button class="btn primary" data-act="anapick">' + (ana.busy ? '⏳ ' + esc(ana.busy) : '⬆ Upload Excel report') + '</button><div class="muted" style="margin:6px 2px 10px">Upload “Sales Product Wise” and “Purchase Report” (.xlsx). The shop is read from the branch code (B5 YMR, B6 NDD, B8 Varkala) and the dates from the report. Upload as often as you like — each period is kept. After upload, the Purchase Report goes into Production (cakes made, in rupees) and into Purchase and Used (up to ' + L.fmtDay(L.erpCutoff(Sync.state())) + ', day by day).</div><div class="three" style="margin-bottom:10px">' + ['YMR', 'NDD', 'Varkala'].map(sh => '<button class="btn" data-act="anaweek" data-shop="' + sh + '">📅 ' + sh + '</button>').join('') + '</div><button class="btn" data-act="anacmp" style="margin-bottom:10px">🏁 Compare the 3 shops</button>' + anaInfoHtml() + anaQHtml();
       if (!ana.loaded) list += '<div class="loading">Loading…</div>';
       else if (!ana.reps.length) list += '<div class="empty">No report yet.</div>';
       else ['YMR', 'NDD', 'Varkala'].forEach(sh => {
@@ -2624,11 +2651,14 @@ const Sync = (function () {
         rs.forEach(r => { list += '<div class="bth" data-act="anaopen" data-id="' + esc(r.id) + '"><div><b>' + (r.kind === 'sales' ? '🧾 Sales' : '🧈 Purchase') + ' · ' + esc(anaRange(r)) + '</b><small>' + esc(r.file || '') + ' · ' + esc(anaBadge(r, Sync.state())) + '</small></div><a href="#" data-act="anadel" data-id="' + esc(r.id) + '" style="color:#C0392B">delete</a></div>'; });
       });
     } else {
-      const rep = ana.view.indexOf('w:') === 0 ? null : ana.reps.find(r => r.id === ana.view);
+      const rep = (ana.view.indexOf('w:') === 0 || ana.view === 'cmp') ? null : ana.reps.find(r => r.id === ana.view);
       if (ana.view.indexOf('w:') === 0) {
         const wsh = ana.view.slice(2);
         head = '<div class="chathead">' + back + '<b>📅 ' + esc(wsh) + ' · week by week<small>From ' + esc(L.fmtDay(L.ERP_QSTART)) + ' to ' + esc(L.fmtDay(L.erpCutoff(Sync.state()))) + '</small></b><button class="ghost" data-act="anaclose" aria-label="Close">✕</button></div>';
         list = anaWeekHtml(wsh);
+      } else if (ana.view === 'cmp') {
+        head = '<div class="chathead">' + back + '<b>🏁 Compare the 3 shops<small>Same dates, same way of counting</small></b><button class="ghost" data-act="anaclose" aria-label="Close">✕</button></div>';
+        list = anaCmpHtml();
       } else {
       if (!rep) { ana.view = ''; return anaDraw(); }
       head = '<div class="chathead">' + back + '<b>' + esc(rep.shop) + ' · ' + (rep.kind === 'sales' ? 'Sales vs production' : 'Used vs made') + '<small>' + esc(anaRange(rep)) + '</small></b><button class="ghost" data-act="anaclose" aria-label="Close">✕</button></div>';
@@ -2638,9 +2668,10 @@ const Sync = (function () {
         const cmp = L.compareSales(AS, { shop: rep.shop, from: rep.from, to: rep.to, items: rep.data.items });
         const bad = cmp.rows.filter(r => r.status !== 'ok'), good = cmp.rows.filter(r => r.status === 'ok');
         const over = cmp.rows.filter(r => r.status === 'over').length, nosale = cmp.rows.filter(r => r.status === 'nosale').length, nomade = cmp.rows.filter(r => r.status === 'nomade').length;
-        const cov = L.coverage(AS, rep.shop, rep.from, rep.to);
-        list += anaMatchHtml(cov, rep.shop, rep.from, rep.to);
-        if (!cov.none) {
+        const cov = L.coverage(AS, rep.shop, rep.from, rep.to), realP = AS.production.some(e => !e.auto && e.shop === rep.shop && e.date >= rep.from && e.date <= rep.to);
+        if (!realP && cov.have) list += anaLine('ℹ The production for these dates came from the Purchase Report (rupees only, no cake names), so a cake-by-cake check is not possible. Cake-by-cake checks work for days when you enter the production in the app.', 'warn');
+        else list += anaMatchHtml(cov, rep.shop, rep.from, rep.to);
+        if (realP || !cov.have) if (!cov.none) {
         list += '<div class="bgrp"><span>📋 Summary</span></div>';
         list += anaLine(rep.shop + ' sales report from ' + L.fmtDay(rep.from) + ' to ' + L.fmtDay(rep.to) + '. ' + cmp.rows.length + ' cakes compared with the production entered in the app. Sold value ' + L.inr(cmp.soldAmt) + '.', '');
         list += anaLine(bad.length ? (over ? over + ' cake' + (over > 1 ? 's were' : ' was') + ' sold more than made. ' : '') + (nomade ? nomade + ' sold with no production entered. ' : '') + (nosale ? nosale + ' made but nothing sold. ' : '') + 'Please check these first.' : 'Everything matches. No problem found.', bad.length ? 'bad' : 'ok');
@@ -2664,11 +2695,12 @@ const Sync = (function () {
     root.innerHTML = '<div class="chatwrap">' + head + '<div class="chatlist" id="analist">' + list + '</div></div>';
   }
   async function anaUpload(files) {
-    let ok = 0; const touched = new Set(); let bad = 0;
+    let ok = 0; const touched = new Set(); let bad = 0; ana.info = [];
     for (const f of files) {
       ana.busy = 'Reading ' + f.name + '…'; anaDraw();
       try {
-        const buf = await f.arrayBuffer(), found = L.parseErpAll(await L.readXlsx(buf));
+        const buf = await f.arrayBuffer(), shs = await L.readXlsx(buf), found = L.parseErpAll(shs);
+        L.erpSheetInfo(f.name, shs, found).forEach(x => ana.info.push(x));
         if (!found.length) { toast('⚠ ' + f.name + ': this is not a Sales Product Wise or Purchase Report'); bad++; continue; }
         for (const rep of found) {
           if (!rep.shop) { toast('⚠ ' + f.name + ': branch code ' + (rep.branch || '(none)') + ' is not B5, B6 or B8'); bad++; continue; }
@@ -3450,7 +3482,7 @@ const Sync = (function () {
       const d = L.addDays(today(), -i), list = S.production.filter(e => e.date === d && shops.includes(e.shop));
       if (!list.length) continue;
       let q = 0, amt = 0, nop = 0;
-      list.forEach(e => { q += e.qty; amt += e.qty * (e.price || 0); if (e.model || (e.other && !e.price)) nop++; });
+      list.forEach(e => { if (!e.auto) q += e.qty; amt += e.qty * (e.price || 0); if (e.model || (e.other && !e.price)) nop++; });
       rows += '<div class="tot"><div><b>' + esc(fmtDate(d)) + '</b><div class="by">' + q + ' pcs' + (nop ? ' · ' + nop + (nop === 1 ? ' line' : ' lines') + ' without a price' : '') + '</div></div><b>' + money(amt) + '</b></div>';
     }
     return rows ? '<div class="card noprint"><h4>📅 Made in the last 7 days</h4>' + rows + '</div>' : '';
@@ -3893,6 +3925,8 @@ const Sync = (function () {
       case 'pushhide': pushHide = true; render(); break;
       case 'ana': if (me.role === 'master') anaOpen(); break;
       case 'anaclose': anaClose(); break;
+      case 'anacmp': anaStop(); ana.view = 'cmp'; anaDraw(); break;
+      case 'anacmpr': ana.cmp = t.dataset.r; anaDraw(); break;
       case 'anaweek': anaStop(); ana.view = 'w:' + t.dataset.shop; anaDraw(); break;
       case 'anaback': anaStop(); ana.view = ''; anaDraw(); break;
       case 'anapick': { const fi = document.getElementById('anaFile'); if (fi && !ana.busy) fi.click(); break; }
