@@ -1546,7 +1546,7 @@ const Logic = (function () {
   // live camera: is the picture still? did a new slip come? (small grey frames)
   function frameDiff(a, b) { if (!a || !b || a.length !== b.length || !a.length) return 255; let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; }
   function frameEdge(g, w, h) { if (!g || g.length < w * h || w < 2) return 0; let s = 0, n = 0; for (let y = 0; y < h; y += 2) for (let x = 1; x < w; x++) { s += Math.abs(g[y * w + x] - g[y * w + x - 1]); n++; } return n ? s / n : 0; }
-  const LIVE_STILL = 3, LIVE_EDGE = 4, LIVE_MOVE = 12, LIVE_NEED = 5;
+  const LIVE_STILL = 5, LIVE_EDGE = 4, LIVE_MOVE = 12, LIVE_NEED = 4;
   // st = {still, armed}; m = {diff (vs last frame), edge (how much writing/detail), vsShot (vs the frame we last captured)}; true = capture now
   function liveStep(st, m) {
     if (m.diff < LIVE_STILL && m.edge >= LIVE_EDGE) st.still++; else st.still = 0;
@@ -3654,6 +3654,7 @@ const Sync = (function () {
       '<div style="position:relative;flex:1;min-height:0;overflow:hidden"><video id="liveVid" playsinline muted autoplay style="width:100%;height:100%;object-fit:cover"></video>' +
       '<div id="liveRing" style="position:absolute;left:14px;right:14px;top:14px;bottom:14px;border:4px solid rgba(255,255,255,.65);border-radius:18px"></div>' +
       '<div id="liveFlash" style="position:absolute;left:0;right:0;top:40%;text-align:center;font-size:84px;opacity:0;transition:opacity .25s">✅</div>' +
+      '<div id="liveToast" style="position:absolute;left:12px;right:12px;top:12px;padding:12px 14px;border-radius:14px;font-size:20px;font-weight:700;display:none;color:#fff;text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.5)"></div>' +
       '<div id="liveHint" style="position:absolute;left:0;right:0;bottom:10px;text-align:center;font-size:14px;text-shadow:0 1px 3px #000">Hold one slip still for 1 second</div></div>' +
       '<div id="liveList" style="max-height:32vh;overflow:auto;background:#fff;color:#1c1917;padding:8px 12px;font-size:14px"></div>' +
       '<div style="padding:8px 14px;background:#1c1917"><button type="button" class="btn primary big" data-act="livesnap">📸 Capture now</button></div></div>';
@@ -3664,13 +3665,13 @@ const Sync = (function () {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { if (box) box.innerHTML = '<div style="color:#b91c1c">❌ Live camera does not work on this phone or browser. Use 📷 Photo instead.</div>'; return; }
     const root = $('#live-root'); if (!root) return;
     const shop = (ta.form && val(ta.form, 'shop')) || (me && me.shop) || '';
-    live = { shop: shop, st: { still: 0, armed: true }, prev: null, shot: null, q: [], busy: false, added: 0, items: [], dups: [], pause: 0, timer: null, stream: null, cv: null, menu: Object.keys(L.PRICES) };
+    live = { shop: shop, st: { still: 0, armed: true }, prev: null, shot: null, q: [], busy: false, added: 0, items: [], dups: [], undo: [], failed: [], tt: null, pause: 0, timer: null, stream: null, cv: null, menu: Object.keys(L.PRICES) };
     root.innerHTML = liveHtml(); liveUpdate();
     navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false }).then(function (stream) {
       if (!live) { try { stream.getTracks().forEach(t => t.stop()); } catch (e) { } return; }
       live.stream = stream; const v = document.getElementById('liveVid');
       if (v) { try { v.srcObject = stream; if (v.play) v.play(); } catch (e) { } }
-      live.timer = setInterval(liveTick, 200);
+      live.timer = setInterval(liveTick, 150);
     }).catch(function (e) {
       liveClose(); const b = $('#scanMsg');
       if (b) b.innerHTML = '<div style="color:#b91c1c">❌ The camera could not start. Allow the camera for this app in your phone settings, then try again. Or use 📷 Photo.</div>';
@@ -3712,20 +3713,38 @@ const Sync = (function () {
     if (!b64) return;
     const it = { html: '⏳ Reading…' }; s.items.push(it); s.q.push({ b64: b64, it: it }); liveFlash(false); liveUpdate(); liveNext();
   }
+  function liveToast(html, bg) {
+    const t = document.getElementById('liveToast'); if (!t) return;
+    t.innerHTML = html; t.style.background = bg; t.style.display = 'block';
+    if (live) { clearTimeout(live.tt); live.tt = setTimeout(function () { const x = document.getElementById('liveToast'); if (x) x.style.display = 'none'; }, 3200); }
+  }
+  function liveBusyMsg(msg) { return /busy|503|high demand|too long|No internet|try the photo again|too many|429|Scan failed|Reading failed/i.test(msg); }
   async function liveNext() {
     const s = live; if (!s || s.busy || !s.q.length) return; s.busy = true; const job = s.q.shift(); liveUpdate();
     try {
       const ta = $('#tpText'); if (!ta) throw new Error('The sheet was closed');
       const resp = await Sync.scanListB64(job.b64, s.menu), r = scanIngest(resp, ta, scanStore(s.shop));
-      let h = '';
-      if (r.added.length) { s.added += r.added.length; h += '✅ ' + r.added.map(x => esc(scanLabel(x))).join(' · '); liveFlash(true); }
-      if (r.unsure.length) h += '<div style="color:#b45309">⚠ Not sure: ' + r.unsure.map(x => esc(scanLabel(x))).join(' · ') + ' — check it below</div>';
+      let h = '', toast = '', bg = '#15803d';
+      r.added.forEach(x => { s.undo.push({ text: L.scanText(x), key: L.scanKey(x), it: job.it }); h += '<div>✅ ' + esc(scanLabel(x)) + ' <button type="button" class="link" data-act="liveundo" data-i="' + (s.undo.length - 1) + '">✖ remove</button></div>'; });
+      s.added += r.added.length;
+      if (r.added.length) { toast = '✅ Added: ' + r.added.map(x => esc(scanLabel(x))).join(' · '); liveFlash(true); }
+      if (r.unsure.length) { h += '<div style="color:#b45309">⚠ Not sure: ' + r.unsure.map(x => esc(scanLabel(x))).join(' · ') + ' — check it below</div>'; toast = '⚠ Please check: ' + r.unsure.map(x => esc(scanLabel(x))).join(' · '); bg = '#b45309'; }
       r.dups.forEach(dd => { s.dups.push(dd); h += '<div>↺ Same as before: ' + esc(dd.label) + ' <button type="button" class="link" data-act="livedup" data-i="' + (s.dups.length - 1) + '">It is another slip → add</button></div>'; });
-      if (!h) h = '<span style="color:#b45309">No cake lines found. Hold the slip closer, in good light.</span>';
-      job.it.html = h; tpRender();
+      if (!toast && r.dups.length) { toast = '↺ Same slip as before, not added again: ' + r.dups.map(d => esc(d.label)).join(' · '); bg = '#475569'; }
+      if (!h) { h = '<span style="color:#b45309">Nothing found. Hold the slip closer, in good light.</span>'; toast = '🔍 Nothing found. Hold the slip closer'; bg = '#b45309'; }
+      job.it.html = h; liveToast(toast, bg); tpRender();
     } catch (e) {
-      const msg = msgOf(e); job.it.html = '<span style="color:#b91c1c">❌ ' + esc(msg) + '</span>';
-      if (/too many|429/i.test(msg)) s.pause = Date.now() + 20000;
+      const msg = msgOf(e);
+      if (liveBusyMsg(msg) && (job.tries || 0) < 3) {
+        job.tries = (job.tries || 0) + 1; job.it.html = '⏳ Google is busy, trying again (' + job.tries + ' of 3)…';
+        const base = (typeof __liveFast !== 'undefined' && __liveFast) ? 5 : 3000;
+        setTimeout(function () { if (live === s) { s.q.push(job); liveNext(); } }, base * job.tries);
+      } else {
+        s.failed.push(job);
+        job.it.html = '<span style="color:#b91c1c">❌ Could not read this slip.</span> <button type="button" class="link" data-act="liveretry" data-i="' + (s.failed.length - 1) + '">Try again</button> <span class="muted">or type it below.</span><div class="muted">' + esc(String(msg).slice(0, 140)) + '</div>';
+        liveToast('❌ Could not read this slip. Tap “Try again”, or type it.', '#b91c1c');
+        if (/too many|429/i.test(msg)) s.pause = Date.now() + 20000;
+      }
     }
     if (live === s) { s.busy = false; liveUpdate(); liveNext(); }
   }
@@ -4204,6 +4223,8 @@ const Sync = (function () {
       case 'liveopen': liveOpen(); break;
       case 'liveclose': liveClose(); break;
       case 'livesnap': if (live) { live.shot = live.prev; liveCapture(); } break;
+      case 'liveundo': { const u = live && live.undo[Number(t.dataset.i)], ta3 = $('#tpText'); if (u && ta3 && !u.gone) { const arr = String(ta3.value || '').split('\n'), k = arr.indexOf(u.text); if (k >= 0) { arr.splice(k, 1); ta3.value = arr.join('\n'); } delete scanPend[u.key]; u.gone = true; live.added = Math.max(0, live.added - 1); u.it.html = u.it.html.replace(new RegExp('<button[^>]*data-act="liveundo" data-i="' + t.dataset.i + '"[^>]*>[^<]*</button>'), '<b>removed</b>'); tpRender(); liveUpdate(); } break; }
+      case 'liveretry': { const jb = live && live.failed[Number(t.dataset.i)]; if (jb) { jb.tries = 0; jb.it.html = '⏳ Reading…'; live.q.push(jb); liveUpdate(); liveNext(); } break; }
       case 'livedup': { const dd = live && live.dups[Number(t.dataset.i)], ta2 = $('#tpText'); if (dd && ta2) { scanAppend(ta2, dd.text); scanPend[dd.key] = { text: dd.text }; live.added++; t.outerHTML = '<b>added ✅</b>'; tpRender(); liveUpdate(); } break; }
       case 'scanstart': typedSheet('production'); { const fi = document.getElementById('scanCam'); if (fi && fi.click) fi.click(); } break;
       case 'scancam': { const fi = document.getElementById('scanCam'); if (fi && fi.click && !scanBusy) fi.click(); break; }
