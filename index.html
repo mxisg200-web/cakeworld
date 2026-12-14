@@ -244,7 +244,7 @@ header .role{max-width:60vw}
 </head>
 <body>
 <div id="app"></div>
-<div id="sheet-root"></div><div id="chat-root"></div><div id="board-root"></div><div id="ana-root"></div>
+<div id="sheet-root"></div><div id="chat-root"></div><div id="board-root"></div><div id="ana-root"></div><div id="live-root"></div>
 <div id="toast"></div>
 
 <script id="logic">
@@ -1543,6 +1543,17 @@ const Logic = (function () {
     return nm + (x.model ? ' model ' : ' ') + (x.kg === 0.5 ? '500 gm' : x.kg === 1 ? '1 kg' : x.kg + ' kg') + q;
   }
   // same writing = same key (name, size, number, written time)
+  // live camera: is the picture still? did a new slip come? (small grey frames)
+  function frameDiff(a, b) { if (!a || !b || a.length !== b.length || !a.length) return 255; let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; }
+  function frameEdge(g, w, h) { if (!g || g.length < w * h || w < 2) return 0; let s = 0, n = 0; for (let y = 0; y < h; y += 2) for (let x = 1; x < w; x++) { s += Math.abs(g[y * w + x] - g[y * w + x - 1]); n++; } return n ? s / n : 0; }
+  const LIVE_STILL = 3, LIVE_EDGE = 4, LIVE_MOVE = 12, LIVE_NEED = 5;
+  // st = {still, armed}; m = {diff (vs last frame), edge (how much writing/detail), vsShot (vs the frame we last captured)}; true = capture now
+  function liveStep(st, m) {
+    if (m.diff < LIVE_STILL && m.edge >= LIVE_EDGE) st.still++; else st.still = 0;
+    if (!st.armed) { if (m.vsShot > LIVE_MOVE || m.edge < LIVE_EDGE) { st.armed = true; st.still = 0; } return false; }
+    if (st.still >= LIVE_NEED) { st.armed = false; st.still = 0; return true; }
+    return false;
+  }
   function scanKey(x) { return [x.kind, String(x.name).toLowerCase().replace(/[^a-z0-9]+/g, ''), x.kg, x.qty, x.model ? 'm' : '', String(x.time || '').toLowerCase().replace(/[^a-z0-9]+/g, '')].join('|'); }
   const inr = n => '₹' + Math.round(n).toLocaleString('en-IN');
   function fmtDay(d) { const p = d.split('-'); return Number(p[2]) + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(p[1]) - 1]; }
@@ -1674,7 +1685,7 @@ const Logic = (function () {
   function monthRange(s) { const d = parse(s); return { from: ymd(new Date(d.getFullYear(), d.getMonth(), 1)), to: ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0)) }; }
   function addMonths(s, n) { const d = parse(s); return ymd(new Date(d.getFullYear(), d.getMonth() + n, 1)); }
 
-  return { SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
+  return { SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, frameDiff, frameEdge, liveStep, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
 })();
 </script>
 
@@ -2055,8 +2066,12 @@ const Sync = (function () {
       } catch (e) { rej(e); }
     });
   }
-  async function scanList(file, menu) {
-    const b64 = await scanPhoto(file);
+  function scanFrame(video) {
+    const k = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight)), c = document.createElement('canvas'); c.width = Math.round(video.videoWidth * k); c.height = Math.round(video.videoHeight * k);
+    c.getContext('2d').drawImage(video, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.85).split(',')[1];
+  }
+  async function scanList(file, menu) { return scanListB64(await scanPhoto(file), menu); }
+  async function scanListB64(b64, menu) {
     const g = await sb.auth.getSession(), tok = g && g.data && g.data.session && g.data.session.access_token;
     if (!tok) throw new Error('Please sign in again');
     const ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, 70000); let res;
@@ -2164,7 +2179,7 @@ const Sync = (function () {
     const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
     if (sub && sb) await sb.from('push_subs').delete().eq('endpoint', sub.endpoint);
   }
-  return { init, signIn, signOut, deviceBeat, deviceDrop, revokeDevice, removeDevice, deviceId: devId, session: loadMe, loadAll, refresh, push, subscribe, erpLoad, erpSave, scanList, erpDelete, boardLoad, boardPeople, boardLogins, boardPersonAdd, boardClaim, boardPersonSet, boardPersonDelete, boardSend, boardUrl, boardDelete, boardSubscribe, boardUnsubscribe, chatLoad, chatSend, chatUrl, chatDelete, chatSubscribe, chatUnsubscribe, pushSave, pushDrop, unsubscribe, setup, staffSql, SLOTS, hooks, pendingCount: () => pending, isDirty: () => dirty, clearDirty: () => { dirty = false; }, state: () => S, _map: { recRow, fromRec, bakRow, fromBak, reqRow, fromReq, rowsOf, stable } };
+  return { init, signIn, signOut, deviceBeat, deviceDrop, revokeDevice, removeDevice, deviceId: devId, session: loadMe, loadAll, refresh, push, subscribe, erpLoad, erpSave, scanList, scanListB64, scanFrame, erpDelete, boardLoad, boardPeople, boardLogins, boardPersonAdd, boardClaim, boardPersonSet, boardPersonDelete, boardSend, boardUrl, boardDelete, boardSubscribe, boardUnsubscribe, chatLoad, chatSend, chatUrl, chatDelete, chatSubscribe, chatUnsubscribe, pushSave, pushDrop, unsubscribe, setup, staffSql, SLOTS, hooks, pendingCount: () => pending, isDirty: () => dirty, clearDirty: () => { dirty = false; }, state: () => S, _map: { recRow, fromRec, bakRow, fromBak, reqRow, fromReq, rowsOf, stable } };
 })();
 </script>
 
@@ -2355,7 +2370,7 @@ const Sync = (function () {
   }
   function productionDay(shops) {
     let h = '';
-    if (me.role === 'master' || me.role === 'shop') h += '<button class="btn primary big" data-act="typednew" data-kind="production">✍️ Type the cakes made</button><button class="btn big" data-act="scanstart">📷 Scan a written list</button><button class="btn big" data-act="add" data-kind="production">＋ Add production</button>';
+    if (me.role === 'master' || me.role === 'shop') h += '<button class="btn primary big" data-act="typednew" data-kind="production">✍️ Type the cakes made</button><button class="btn big" data-act="livestart">🎥 Scan slips with the camera</button><button class="btn big" data-act="scanstart">📷 Scan a photo of a list</button><button class="btn big" data-act="add" data-kind="production">＋ Add production</button>';
     if (me.role === 'shop' && date === today()) h += '<div class="note view">' + (new Date().getHours() < L.CUTOFF_HOUR ? 'Until <b>7:00 pm</b> you can ↩ Undo a cake that was ticked by mistake. At 7 pm the list goes final to Sales.' : 'The list is <b>final</b> (after 7:00 pm). New cakes are added as “after 7 pm” on a separate list; nothing can be edited.') + '</div>';
     if (me.role === 'master') h += '<button class="btn primary big" data-act="typednew" data-kind="plan">📋 Counter list — type the cakes needed</button><button class="btn big" data-act="plannew">＋ Counter list — pick from menu</button>';
     const list = S.production.filter(e => e.date === date && shops.includes(e.shop));
@@ -3618,7 +3633,101 @@ const Sync = (function () {
   }
   function scanLabel(x) { return x.name + (x.kg ? ' ' + (x.kg === 0.5 ? '½ kg' : x.kg + ' kg') : '') + ' × ' + x.qty + (x.time ? ' · ' + x.time : ''); }
   function scanBar() {
-    return '<div style="margin:8px 0"><input type="file" id="scanCam" accept="image/*" capture="environment" style="display:none"><input type="file" id="scanGal" accept="image/*" multiple style="display:none"><div style="display:flex;gap:8px"><button type="button" class="btn primary" data-act="scancam">📷 Scan a written list</button><button type="button" class="btn" data-act="scangal">🖼 Photos</button></div><div id="scanMsg" class="muted" style="margin-top:6px"></div></div>';
+    return '<div style="margin:8px 0"><input type="file" id="scanCam" accept="image/*" capture="environment" style="display:none"><input type="file" id="scanGal" accept="image/*" multiple style="display:none"><div style="display:flex;gap:8px"><button type="button" class="btn primary" data-act="liveopen">🎥 Live scan</button><button type="button" class="btn" data-act="scancam">📷 Photo</button><button type="button" class="btn" data-act="scangal">🖼 Photos</button></div><div id="scanMsg" class="muted" style="margin-top:6px"></div></div>';
+  }
+  // one photo answer -> lines added to the box (shared by photo scan and live scan)
+  function scanIngest(resp, ta, known) {
+    const out = { added: [], dups: [], unsure: [] };
+    L.scanLines(resp).forEach(x => {
+      const key = L.scanKey(x), text = L.scanText(x), here = scanPend[key] && String(ta.value || '').indexOf(scanPend[key].text) >= 0;
+      if (known[key] || here) { out.dups.push({ key: key, text: text, label: scanLabel(x) }); return; }
+      scanAppend(ta, text); scanPend[key] = { text: text }; out.added.push(x);
+      if (x.sure < 0.6 || (x.kind === 'cake' && !(x.kg > 0))) out.unsure.push(x);
+    });
+    return out;
+  }
+  // ---------- live camera ----------
+  let live = null;
+  function liveHtml() {
+    return '<div id="liveScan" style="position:fixed;left:0;right:0;top:0;bottom:0;z-index:60;background:#000;display:flex;flex-direction:column;color:#fff">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#1c1917"><b id="liveCnt">🎥 Live scan</b><button type="button" class="btn" data-act="liveclose">Done</button></div>' +
+      '<div style="position:relative;flex:1;min-height:0;overflow:hidden"><video id="liveVid" playsinline muted autoplay style="width:100%;height:100%;object-fit:cover"></video>' +
+      '<div id="liveRing" style="position:absolute;left:14px;right:14px;top:14px;bottom:14px;border:4px solid rgba(255,255,255,.65);border-radius:18px"></div>' +
+      '<div id="liveFlash" style="position:absolute;left:0;right:0;top:40%;text-align:center;font-size:84px;opacity:0;transition:opacity .25s">✅</div>' +
+      '<div id="liveHint" style="position:absolute;left:0;right:0;bottom:10px;text-align:center;font-size:14px;text-shadow:0 1px 3px #000">Hold one slip still for 1 second</div></div>' +
+      '<div id="liveList" style="max-height:32vh;overflow:auto;background:#fff;color:#1c1917;padding:8px 12px;font-size:14px"></div>' +
+      '<div style="padding:8px 14px;background:#1c1917"><button type="button" class="btn primary big" data-act="livesnap">📸 Capture now</button></div></div>';
+  }
+  function liveOpen() {
+    const ta = $('#tpText'); if (!ta) return; const box = $('#scanMsg');
+    if (live) return;
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { if (box) box.innerHTML = '<div style="color:#b91c1c">❌ Live camera does not work on this phone or browser. Use 📷 Photo instead.</div>'; return; }
+    const root = $('#live-root'); if (!root) return;
+    const shop = (ta.form && val(ta.form, 'shop')) || (me && me.shop) || '';
+    live = { shop: shop, st: { still: 0, armed: true }, prev: null, shot: null, q: [], busy: false, added: 0, items: [], dups: [], pause: 0, timer: null, stream: null, cv: null, menu: Object.keys(L.PRICES) };
+    root.innerHTML = liveHtml(); liveUpdate();
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false }).then(function (stream) {
+      if (!live) { try { stream.getTracks().forEach(t => t.stop()); } catch (e) { } return; }
+      live.stream = stream; const v = document.getElementById('liveVid');
+      if (v) { try { v.srcObject = stream; if (v.play) v.play(); } catch (e) { } }
+      live.timer = setInterval(liveTick, 200);
+    }).catch(function (e) {
+      liveClose(); const b = $('#scanMsg');
+      if (b) b.innerHTML = '<div style="color:#b91c1c">❌ The camera could not start. Allow the camera for this app in your phone settings, then try again. Or use 📷 Photo.</div>';
+    });
+  }
+  function liveClose() {
+    const s = live; live = null; if (!s) return;
+    if (s.timer) clearInterval(s.timer);
+    try { if (s.stream) s.stream.getTracks().forEach(t => t.stop()); } catch (e) { }
+    const root = $('#live-root'); if (root) root.innerHTML = '';
+    tpRender(); const b = $('#scanMsg');
+    if (b) b.innerHTML = s.added ? '<div>✅ ' + s.added + (s.added === 1 ? ' line' : ' lines') + ' added below. Check them, then press Save.</div>' : '';
+  }
+  function liveUpdate() {
+    if (!live) return; const c = document.getElementById('liveCnt'), l = document.getElementById('liveList');
+    const wait = live.q.length + (live.busy ? 1 : 0);
+    if (c) c.innerHTML = '✅ ' + live.added + ' added' + (wait ? ' · ⏳ ' + wait + ' reading' : '');
+    if (l) l.innerHTML = live.items.slice().reverse().map(it => '<div style="padding:3px 0;border-bottom:1px solid #eee">' + it.html + '</div>').join('') || '<div class="muted">Slips you scan will show here.</div>';
+  }
+  function liveFlash(ok) {
+    const f = document.getElementById('liveFlash'); if (!f) return; f.innerHTML = ok ? '✅' : '⏳'; f.style.opacity = '1'; setTimeout(function () { const g = document.getElementById('liveFlash'); if (g) g.style.opacity = '0'; }, 700);
+    try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) { }
+  }
+  function liveTick() {
+    const s = live, v = document.getElementById('liveVid'); if (!s || !v || !v.videoWidth) return;
+    const c = s.cv || (s.cv = document.createElement('canvas')); c.width = 80; c.height = 60;
+    const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(v, 0, 0, 80, 60);
+    const d = x.getImageData(0, 0, 80, 60).data, g = new Uint8Array(4800);
+    for (let i = 0; i < 4800; i++) g[i] = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8;
+    const m = { diff: s.prev ? L.frameDiff(s.prev, g) : 255, edge: L.frameEdge(g, 80, 60), vsShot: s.shot ? L.frameDiff(s.shot, g) : 255 };
+    s.prev = g; const fire = L.liveStep(s.st, m), r = document.getElementById('liveRing');
+    if (r) r.style.borderColor = s.st.armed ? (s.st.still > 0 ? '#f59e0b' : 'rgba(255,255,255,.65)') : '#22c55e';
+    if (fire) { if (Date.now() < s.pause) { s.st.armed = true; return; } s.shot = g; liveCapture(); }
+  }
+  function liveCapture() {
+    const s = live, v = document.getElementById('liveVid'); if (!s) return;
+    if (s.q.length >= 4) { const h = document.getElementById('liveHint'); if (h) h.textContent = 'Wait… still reading the earlier slips'; s.st.armed = true; return; }
+    let b64 = ''; try { b64 = Sync.scanFrame(v); } catch (e) { b64 = ''; }
+    if (!b64) return;
+    const it = { html: '⏳ Reading…' }; s.items.push(it); s.q.push({ b64: b64, it: it }); liveFlash(false); liveUpdate(); liveNext();
+  }
+  async function liveNext() {
+    const s = live; if (!s || s.busy || !s.q.length) return; s.busy = true; const job = s.q.shift(); liveUpdate();
+    try {
+      const ta = $('#tpText'); if (!ta) throw new Error('The sheet was closed');
+      const resp = await Sync.scanListB64(job.b64, s.menu), r = scanIngest(resp, ta, scanStore(s.shop));
+      let h = '';
+      if (r.added.length) { s.added += r.added.length; h += '✅ ' + r.added.map(x => esc(scanLabel(x))).join(' · '); liveFlash(true); }
+      if (r.unsure.length) h += '<div style="color:#b45309">⚠ Not sure: ' + r.unsure.map(x => esc(scanLabel(x))).join(' · ') + ' — check it below</div>';
+      r.dups.forEach(dd => { s.dups.push(dd); h += '<div>↺ Same as before: ' + esc(dd.label) + ' <button type="button" class="link" data-act="livedup" data-i="' + (s.dups.length - 1) + '">It is another slip → add</button></div>'; });
+      if (!h) h = '<span style="color:#b45309">No cake lines found. Hold the slip closer, in good light.</span>';
+      job.it.html = h; tpRender();
+    } catch (e) {
+      const msg = msgOf(e); job.it.html = '<span style="color:#b91c1c">❌ ' + esc(msg) + '</span>';
+      if (/too many|429/i.test(msg)) s.pause = Date.now() + 20000;
+    }
+    if (live === s) { s.busy = false; liveUpdate(); liveNext(); }
   }
   function scanAppend(ta, text) { const cur = String(ta.value || ''); ta.value = (cur && !/\n$/.test(cur) ? cur + '\n' : cur) + text; }
   function scanShow(added, unsure, errs, listDate, formDate) {
@@ -4091,6 +4200,11 @@ const Sync = (function () {
       case 'dtoday': date = today(); render(); break;
       case 'mode': mode = t.dataset.mode; if (mode === 'month') date = L.monthRange(date).from; else if (L.monthRange(date).from === L.monthRange(today()).from) date = today(); render(); break;
       case 'plannew': planSheet(); break;
+      case 'livestart': typedSheet('production'); liveOpen(); break;
+      case 'liveopen': liveOpen(); break;
+      case 'liveclose': liveClose(); break;
+      case 'livesnap': if (live) { live.shot = live.prev; liveCapture(); } break;
+      case 'livedup': { const dd = live && live.dups[Number(t.dataset.i)], ta2 = $('#tpText'); if (dd && ta2) { scanAppend(ta2, dd.text); scanPend[dd.key] = { text: dd.text }; live.added++; t.outerHTML = '<b>added ✅</b>'; tpRender(); liveUpdate(); } break; }
       case 'scanstart': typedSheet('production'); { const fi = document.getElementById('scanCam'); if (fi && fi.click) fi.click(); } break;
       case 'scancam': { const fi = document.getElementById('scanCam'); if (fi && fi.click && !scanBusy) fi.click(); break; }
       case 'scangal': { const fi = document.getElementById('scanGal'); if (fi && fi.click && !scanBusy) fi.click(); break; }
