@@ -902,6 +902,7 @@ const Logic = (function () {
   // Pastry and hand cake: no kg needed, the flavor makes the item name
   const HC_RE = /(hand\s*cakes?|handcakes?|हैंड\s*केक|हैण्ड\s*केक|हेंड\s*केक|हैंड\s*कैक)/i;
   const PASTRY_RE = /(pastr(?:y|ies)|पेस्ट्री|पेस्ट्रीज|पेस्ट्रि)/i;
+  const CUP_RE = /(cup\s*-?\s*cakes?|cupcakes?|कप\s*केक)/i;
   const HC_FLAVORS = [['White Truffle', /white|व्हाइट|वाइट|सफेद/i], ['Choco Truffle', /choco|चॉक|चोक|चाक|truffle|ट्रफल/i], ['Classic Vanilla', /vanil|वनीला|वैनिला|classic|क्लासिक/i], ['Special Range', /special|स्पेशल/i], ['Normal Range', /normal|regular|नॉर्मल|रेगुलर/i], ['Redbee', /red\s*bee|redbee|रेड\s*बी|रेडबी|रैड\s*बी/i], ['Red Velvet', /red|velvet|रेड|वेलवेट|वेल्वेट/i]];
   const HC_NAMES = ['Redbee', 'Red Velvet', 'Choco Truffle', 'Classic Vanilla', 'Normal Range', 'Special Range', 'White Truffle'];
   const PASTRY_COMMON = ['Black Forest', 'Chocolate', 'Pineapple', 'Butterscotch', 'Blueberry', 'Strawberry', 'Vanilla', 'Red Velvet'];
@@ -941,6 +942,13 @@ const Logic = (function () {
     if (mode === 'plan' && L0.damage) { L0.msg = 'Damage is written in Production, not in the order list'; return L0; }
     if (L0.price != null && !(L0.price > 0 && L0.price <= 100000)) { L0.msg = 'Check the price'; return L0; }
     if (L0.model && L0.price != null) { L0.charge = L0.price; L0.price = null; }   // a price written with a model cake is its model charge
+    const cpm = !HC_RE.test(s) && CUP_RE.test(s);
+    if (cpm) {
+      L0.weight = null; L0.size = null; L0.model = false; L0.other = true; L0.cake = null;
+      const restc = s.replace(CUP_RE, ' ').replace(/\s+/g, ' ').trim();
+      if (restc) { L0.cake = otherName(restc) + ' Cup Cake'; L0.state = 'ok'; return L0; }
+      L0.msg = 'Which cup cake? Type the flavor with it, like “Dairy Milk cup cake 6”'; return L0;
+    }
     const hcm = HC_RE.test(s), psm = !hcm && PASTRY_RE.test(s);
     if (hcm || psm) {
       L0.weight = null; L0.size = null; L0.model = false; L0.other = true; L0.cake = null;
@@ -1514,6 +1522,28 @@ const Logic = (function () {
     const rank = rows.filter(r => r.made > 0).sort((a, b) => a.pct - b.pct);
     return { rows: rows, best: rank, from: from, to: to };
   }
+  // ---- scan of a handwritten list: the reply of the reading service -> clean lines -> typed text ----
+  function scanLines(resp) {
+    const out = [];
+    (resp && Array.isArray(resp.lines) ? resp.lines : []).forEach(x => {
+      if (!x) return;
+      const nm = String(x.name || '').replace(/\s+/g, ' ').trim().slice(0, 40); if (!nm) return;
+      const kind = ['cake', 'pastry', 'cupcake', 'other'].indexOf(x.kind) >= 0 ? x.kind : 'cake';
+      let kg = Number(x.kg); if (!(kg > 0) || kg > 25 || kind === 'pastry' || kind === 'cupcake') kg = 0;
+      const q = Math.round(Number(x.qty)), sure = Number(x.sure);
+      out.push({ name: nm, kind: kind, kg: Math.round(kg * 1000) / 1000, qty: q >= 1 && q <= 500 ? q : 1, model: !!x.model, crossed: !!x.crossed, time: String(x.time || '').replace(/\s+/g, ' ').trim().slice(0, 10), sure: isFinite(sure) && x.sure !== null && x.sure !== '' ? sure : 1, raw: String(x.raw || nm).slice(0, 60) });
+    });
+    return out;
+  }
+  function scanText(x) {
+    const nm = x.name, q = ' x' + x.qty;
+    if (x.kind === 'pastry') return (/pastr/i.test(nm) ? nm : nm + ' Pastry') + q;
+    if (x.kind === 'cupcake') return (/cup\s*cake/i.test(nm) ? nm : nm + ' Cup Cake') + q;
+    if (x.kind === 'other' || !(x.kg > 0)) return nm + q;
+    return nm + (x.model ? ' model ' : ' ') + (x.kg === 0.5 ? '500 gm' : x.kg === 1 ? '1 kg' : x.kg + ' kg') + q;
+  }
+  // same writing = same key (name, size, number, written time)
+  function scanKey(x) { return [x.kind, String(x.name).toLowerCase().replace(/[^a-z0-9]+/g, ''), x.kg, x.qty, x.model ? 'm' : '', String(x.time || '').toLowerCase().replace(/[^a-z0-9]+/g, '')].join('|'); }
   const inr = n => '₹' + Math.round(n).toLocaleString('en-IN');
   function fmtDay(d) { const p = d.split('-'); return Number(p[2]) + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(p[1]) - 1]; }
   // ---- read an .xlsx file (zip + xml) with the phone's own tools; nothing is uploaded anywhere ----
@@ -1644,7 +1674,7 @@ const Logic = (function () {
   function monthRange(s) { const d = parse(s); return { from: ymd(new Date(d.getFullYear(), d.getMonth(), 1)), to: ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0)) }; }
   function addMonths(s, n) { const d = parse(s); return ymd(new Date(d.getFullYear(), d.getMonth() + n, 1)); }
 
-  return { SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
+  return { SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
 })();
 </script>
 
@@ -2012,6 +2042,32 @@ const Sync = (function () {
     const r = await sb.from('erp_reports').select('*').order('created_at', { ascending: false }).limit(200);
     if (r.error) throw r.error; return (r.data || []).map(fromErp);
   }
+  function scanPhoto(file) {
+    return new Promise(function (res, rej) {
+      try {
+        const img = new Image(), url = URL.createObjectURL(file);
+        img.onload = function () {
+          const k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+          res(c.toDataURL('image/jpeg', 0.85).split(',')[1]);
+        };
+        img.onerror = function () { rej(new Error('Could not read the photo')); }; img.src = url;
+      } catch (e) { rej(e); }
+    });
+  }
+  async function scanList(file, menu) {
+    const b64 = await scanPhoto(file);
+    const g = await sb.auth.getSession(), tok = g && g.data && g.data.session && g.data.session.access_token;
+    if (!tok) throw new Error('Please sign in again');
+    const ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, 70000); let res;
+    try { res = await fetch(SB_URL + '/functions/v1/scan-list', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok, apikey: SB_KEY }, body: JSON.stringify({ image: b64, mime: 'image/jpeg', menu: menu }), signal: ctl.signal }); }
+    catch (e) { throw new Error(e && e.name === 'AbortError' ? 'Reading the photo took too long. Try again.' : 'No internet connection'); }
+    finally { clearTimeout(tm); }
+    let j = null; try { j = await res.json(); } catch (e) { }
+    if (res.status === 404) throw new Error('The photo reading is not set up yet. Ask YMR.');
+    if (!res.ok || !j) throw new Error((j && j.error) || ('Reading failed (' + res.status + ')'));
+    return j;
+  }
   async function erpSave(rep, fileName) {
     const d = await sb.from('erp_reports').delete().eq('shop', rep.shop).eq('kind', rep.kind).eq('period_from', rep.from).eq('period_to', rep.to);
     if (d.error) throw d.error;
@@ -2108,7 +2164,7 @@ const Sync = (function () {
     const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
     if (sub && sb) await sb.from('push_subs').delete().eq('endpoint', sub.endpoint);
   }
-  return { init, signIn, signOut, deviceBeat, deviceDrop, revokeDevice, removeDevice, deviceId: devId, session: loadMe, loadAll, refresh, push, subscribe, erpLoad, erpSave, erpDelete, boardLoad, boardPeople, boardLogins, boardPersonAdd, boardClaim, boardPersonSet, boardPersonDelete, boardSend, boardUrl, boardDelete, boardSubscribe, boardUnsubscribe, chatLoad, chatSend, chatUrl, chatDelete, chatSubscribe, chatUnsubscribe, pushSave, pushDrop, unsubscribe, setup, staffSql, SLOTS, hooks, pendingCount: () => pending, isDirty: () => dirty, clearDirty: () => { dirty = false; }, state: () => S, _map: { recRow, fromRec, bakRow, fromBak, reqRow, fromReq, rowsOf, stable } };
+  return { init, signIn, signOut, deviceBeat, deviceDrop, revokeDevice, removeDevice, deviceId: devId, session: loadMe, loadAll, refresh, push, subscribe, erpLoad, erpSave, scanList, erpDelete, boardLoad, boardPeople, boardLogins, boardPersonAdd, boardClaim, boardPersonSet, boardPersonDelete, boardSend, boardUrl, boardDelete, boardSubscribe, boardUnsubscribe, chatLoad, chatSend, chatUrl, chatDelete, chatSubscribe, chatUnsubscribe, pushSave, pushDrop, unsubscribe, setup, staffSql, SLOTS, hooks, pendingCount: () => pending, isDirty: () => dirty, clearDirty: () => { dirty = false; }, state: () => S, _map: { recRow, fromRec, bakRow, fromBak, reqRow, fromReq, rowsOf, stable } };
 })();
 </script>
 
@@ -2299,7 +2355,7 @@ const Sync = (function () {
   }
   function productionDay(shops) {
     let h = '';
-    if (me.role === 'master' || me.role === 'shop') h += '<button class="btn primary big" data-act="typednew" data-kind="production">✍️ Type the cakes made</button><button class="btn big" data-act="add" data-kind="production">＋ Add production</button>';
+    if (me.role === 'master' || me.role === 'shop') h += '<button class="btn primary big" data-act="typednew" data-kind="production">✍️ Type the cakes made</button><button class="btn big" data-act="scanstart">📷 Scan a written list</button><button class="btn big" data-act="add" data-kind="production">＋ Add production</button>';
     if (me.role === 'shop' && date === today()) h += '<div class="note view">' + (new Date().getHours() < L.CUTOFF_HOUR ? 'Until <b>7:00 pm</b> you can ↩ Undo a cake that was ticked by mistake. At 7 pm the list goes final to Sales.' : 'The list is <b>final</b> (after 7:00 pm). New cakes are added as “after 7 pm” on a separate list; nothing can be edited.') + '</div>';
     if (me.role === 'master') h += '<button class="btn primary big" data-act="typednew" data-kind="plan">📋 Counter list — type the cakes needed</button><button class="btn big" data-act="plannew">＋ Counter list — pick from menu</button>';
     const list = S.production.filter(e => e.date === date && shops.includes(e.shop));
@@ -3549,6 +3605,55 @@ const Sync = (function () {
     if (x.state === 'pick') return '<div class="tpl pk">⚠ “' + esc(x.name) + '” · ' + esc(what) + ' × ' + x.qty + ' — ' + esc(x.pickOther ? x.msg : 'which cake?') + '<div class="acts" style="margin-top:6px">' + x.cands.map((c, j) => '<button type="button" class="chip-b" data-act="tpick" data-i="' + i + '" data-c="' + j + '">' + esc(c) + '</button>').join('') + (x.newName && !x.pickOther ? '<button type="button" class="chip-b" data-act="tpick" data-i="' + i + '" data-c="new">➕ New item: ' + esc(x.newName) + '</button>' : '') + '</div></div>';
     return '<div class="tpl bd">❌ “' + esc(x.raw) + '” — ' + esc(x.msg) + '</div>';
   }
+  // ---------- scan a written list ----------
+  let scanBusy = false, scanPend = {}, scanDupList = [];
+  function scanStore(shop) {
+    let o = {}; try { o = JSON.parse(bGet('cw_scanned_' + shop) || '{}') || {}; } catch (e) { o = {}; }
+    const lim = L.addDays(today(), -3); Object.keys(o).forEach(k => { if (o[k] < lim) delete o[k]; }); return o;
+  }
+  function scanCommit(shop) {
+    const o = scanStore(shop), ta = $('#tpText'), txt = ta ? String(ta.value || '') : null;
+    Object.keys(scanPend).forEach(k => { if (txt === null || txt.indexOf(scanPend[k].text) >= 0) o[k] = today(); });
+    bSet('cw_scanned_' + shop, JSON.stringify(o)); scanPend = {};
+  }
+  function scanLabel(x) { return x.name + (x.kg ? ' ' + (x.kg === 0.5 ? '½ kg' : x.kg + ' kg') : '') + ' × ' + x.qty + (x.time ? ' · ' + x.time : ''); }
+  function scanBar() {
+    return '<div style="margin:8px 0"><input type="file" id="scanCam" accept="image/*" capture="environment" style="display:none"><input type="file" id="scanGal" accept="image/*" multiple style="display:none"><div style="display:flex;gap:8px"><button type="button" class="btn primary" data-act="scancam">📷 Scan a written list</button><button type="button" class="btn" data-act="scangal">🖼 Photos</button></div><div id="scanMsg" class="muted" style="margin-top:6px"></div></div>';
+  }
+  function scanAppend(ta, text) { const cur = String(ta.value || ''); ta.value = (cur && !/\n$/.test(cur) ? cur + '\n' : cur) + text; }
+  function scanShow(added, unsure, errs, listDate, formDate) {
+    const box = $('#scanMsg'); if (!box) return; let h = '';
+    if (added) h += '<div>✅ ' + added + (added === 1 ? ' line' : ' lines') + ' added below. Check them, then press Save.</div>';
+    else if (!errs.length && !scanDupList.length) h += '<div>No cake lines were found in the photo. Try again, closer and in good light.</div>';
+    if (unsure.length) h += '<div style="color:#b45309">⚠ Not sure about: ' + unsure.map(x => esc(scanLabel(x))).join(' · ') + '. Please check these lines.</div>';
+    if (scanDupList.length) h += '<div>↺ Skipped, already scanned before: ' + scanDupList.map((d, i) => esc(d.label) + ' <button type="button" class="link" data-act="scanforce" data-i="' + i + '">add anyway</button>').join(' · ') + '</div>';
+    if (listDate && formDate && listDate !== formDate) h += '<div style="color:#b45309">The list is dated ' + esc(fmtDate(listDate)) + '. It will be saved for ' + esc(fmtDate(formDate)) + '.</div>';
+    errs.forEach(e => { h += '<div style="color:#b91c1c">❌ ' + esc(e) + '</div>'; });
+    box.innerHTML = h;
+  }
+  async function scanRun(files) {
+    const ta = $('#tpText'); if (!ta || scanBusy || !files.length) return;
+    const shop = (ta.form && val(ta.form, 'shop')) || (me && me.shop) || '', formDate = ta.form ? val(ta.form, 'date') : '', known = scanStore(shop), menu = Object.keys(L.PRICES);
+    const unsure = [], errs = []; let added = 0, listDate = ''; scanDupList = []; scanBusy = true;
+    for (let i = 0; i < files.length; i++) {
+      const box = $('#scanMsg'); if (box) box.innerHTML = '⏳ Reading photo ' + (i + 1) + ' of ' + files.length + '…';
+      try {
+        const resp = await Sync.scanList(files[i], menu); if (resp && resp.date && !listDate) listDate = resp.date;
+        L.scanLines(resp).forEach(x => {
+          const key = L.scanKey(x), text = L.scanText(x), here = scanPend[key] && String(ta.value || '').indexOf(scanPend[key].text) >= 0;
+          if (known[key] || here) { scanDupList.push({ key: key, text: text, label: scanLabel(x) }); return; }
+          scanAppend(ta, text); scanPend[key] = { text: text }; added++;
+          if (x.sure < 0.6 || (x.kind === 'cake' && !(x.kg > 0))) unsure.push(x);
+        });
+      } catch (e) { errs.push(msgOf(e)); }
+    }
+    scanBusy = false; tpRender(); scanShow(added, unsure, errs, listDate, formDate);
+  }
+  document.addEventListener('change', function (ev) {
+    const t = ev.target; if (!t || (t.id !== 'scanCam' && t.id !== 'scanGal')) return;
+    const fs = Array.prototype.slice.call(t.files || []); try { t.value = ''; } catch (e) { }
+    if (fs.length) scanRun(fs);
+  });
   function tpRender() {
     const box = $('#tpPrev'); if (!box) return;
     const ls = tpParse();
@@ -3561,7 +3666,7 @@ const Sync = (function () {
   function saveTypedProd(p, showE) {
     const r = L.addTypedProduction(S, me, { shop: p.shop, date: p.date, lines: p.ls, late: new Date().getHours() >= L.CUTOFF_HOUR }, today());
     if (!r.ok) return showE(r.error);
-    pendingProd = null;
+    pendingProd = null; scanCommit(p.shop);
     date = r.entries[0].date; lastShop = r.entries[0].shop; tab = 'production'; mode = 'day';
     save(); closeSheet(); toast('Saved 🔒 — ' + r.entries.length + (r.entries.length === 1 ? ' line' : ' lines') + (r.damaged ? ' (' + r.damaged + ' damaged)' : '')); render();
   }
@@ -3577,7 +3682,7 @@ const Sync = (function () {
     tpRender();
   }
   function typedSheet(kind) {
-    tpKind = kind === 'plan' ? 'plan' : kind === 'sponge' ? 'sponge' : 'production'; tpPicks = {}; tpLast = [];
+    tpKind = kind === 'plan' ? 'plan' : kind === 'sponge' ? 'sponge' : 'production'; tpPicks = {}; tpLast = []; scanPend = {}; scanDupList = [];
     const isP = tpKind === 'production';
     if (tpKind === 'sponge') return spongeTypedSheet();
     let dateField;
@@ -3588,7 +3693,7 @@ const Sync = (function () {
     }
     openSheet(isP ? 'Type the cakes made' : 'Counter list — cakes needed',
       '<div class="note view">' + (isP ? 'One cake per line, with its size. You can speak with the 🎤 on your keyboard.' : 'Menu cakes with any size: 1 kg, ½ kg, 2 kg, 3 kg, 10 kg… Pastry and hand cake need no kg. Write it the normal way.') + '<br><b>Chocolate Truffle 1 kg</b><br><b>Black Forest 2 pcs 1 kg</b><br><b>Black Forest 500 gm x2</b>' + '<br><b>Blueberry pastry 6</b>, <b>hand cake 4</b> <span class="muted">(it asks which flavor)</span><br><b>Mango pastry 5 @40</b> <span class="muted">(@40 = price of one piece, optional)</span>' + (isP ? '<br><b>Red Velvet 9 kg</b> <span class="muted">(other sizes = model cakes)</span><br><b>3 donuts</b>, <b>6 muffins</b> <span class="muted">(not on the menu — added to the sheet)</span><br><b>Black Forest 2 damage 1/2 kg</b> <span class="muted">(goes to the DAMAGE list)</span>' : '') + '</div>' +
-      '<form data-form="typed" data-kind="' + tpKind + '">' + shopField() + dateField +
+      '<form data-form="typed" data-kind="' + tpKind + '">' + shopField() + dateField + (isP ? scanBar() : '') +
       '<label>' + (isP ? 'Cakes, items and damage' : 'Cakes') + '</label><textarea name="f_text" id="tpText" data-typed="1" rows="6" autocomplete="off" autocapitalize="sentences" placeholder="Chocolate Truffle 1 kg&#10;Black Forest 500 gm x2"></textarea>' +
       '<div id="tpPrev" class="tpprev"></div><div class="err" id="ferr"></div>' +
       '<button class="btn primary">Save (locks after saving)</button><button type="button" class="btn sec" data-act="close">Cancel</button></form>');
@@ -3986,6 +4091,10 @@ const Sync = (function () {
       case 'dtoday': date = today(); render(); break;
       case 'mode': mode = t.dataset.mode; if (mode === 'month') date = L.monthRange(date).from; else if (L.monthRange(date).from === L.monthRange(today()).from) date = today(); render(); break;
       case 'plannew': planSheet(); break;
+      case 'scanstart': typedSheet('production'); { const fi = document.getElementById('scanCam'); if (fi && fi.click) fi.click(); } break;
+      case 'scancam': { const fi = document.getElementById('scanCam'); if (fi && fi.click && !scanBusy) fi.click(); break; }
+      case 'scangal': { const fi = document.getElementById('scanGal'); if (fi && fi.click && !scanBusy) fi.click(); break; }
+      case 'scanforce': { const d = scanDupList[Number(t.dataset.i)], ta = $('#tpText'); if (d && ta) { scanAppend(ta, d.text); scanPend[d.key] = { text: d.text }; scanDupList[Number(t.dataset.i)] = null; tpRender(); try { t.parentNode.removeChild(t); } catch (e) { } toast('Added: ' + d.label); } break; }
       case 'typednew': typedSheet(kind); break;
       case 'tpick': tpPick(t.dataset.i, t.dataset.c); break;
       case 'mskip': if (pendingProd) saveTypedProd(pendingProd, e2 => toast(e2)); break;
