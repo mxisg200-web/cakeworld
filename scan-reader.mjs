@@ -162,6 +162,164 @@ function small(img, max) {
   for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) s[y * sw + x] = g[Math.min(img.height - 1, Math.floor(y / k)) * img.width + Math.min(img.width - 1, Math.floor(x / k))];
   return { g: s, w: sw, h: sh, k };
 }
+// turn a picture a quarter turn: k=1 clockwise, k=2 upside down, k=3 anticlockwise
+export function turn90(img, k) {
+  k = ((k % 4) + 4) % 4; if (!k) return img;
+  const { data, width: w, height: h } = img, W = k === 2 ? w : h, H = k === 2 ? h : w, out = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const nx = k === 1 ? h - 1 - y : k === 2 ? w - 1 - x : y, ny = k === 1 ? x : k === 2 ? h - 1 - y : w - 1 - x;
+    const i = (y * w + x) * 4, o = (ny * W + nx) * 4; out[o] = data[i]; out[o + 1] = data[i + 1]; out[o + 2] = data[i + 2]; out[o + 3] = 255;
+  }
+  return { data: out, width: W, height: H };
+}
+// only the writing: ink pieces that are small enough to be letters. Paper edges, tape, the table's
+// lines and anything touching the picture's edge go
+function textMask(img, max, comps) {
+  const s = small(img, max || 600), w = s.w, h = s.h, m = inkMask(s.g, w, h), lab = new Int32Array(w * h), st = new Int32Array(w * h), lim = Math.max(w, h) * 0.3;
+  let id = 0; const keep = [];
+  for (let p0 = 0; p0 < w * h; p0++) {
+    if (!m[p0] || lab[p0]) continue;
+    id++; let sp = 0, x0 = w, x1 = 0, y0 = h, y1 = 0, n = 0; st[sp++] = p0; lab[p0] = id; const list = [];
+    while (sp) {
+      const p = st[--sp], x = p % w, y = (p - x) / w; n++; list.push(p);
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue; const q = yy * w + xx; if (m[q] && !lab[q]) { lab[q] = id; st[sp++] = q; } }
+    }
+    if (n < 4 || x0 === 0 || y0 === 0 || x1 === w - 1 || y1 === h - 1 || Math.max(x1 - x0, y1 - y0) > lim) for (const p of list) m[p] = 0;
+    else if (comps) keep.push({ x0, x1, y0, y1, n });
+  }
+  return { m, w, h, k: s.k, comps: keep };
+}
+// how clearly the ink falls into level rows (writing runs across) - per bit of ink, best small tilt
+function rowScore(m, w, h) {
+  let n = 0; for (let i = 0; i < m.length; i++) n += m[i];
+  if (!n) return 0;
+  let best = 0;
+  for (let a = -12; a <= 12; a += 3) {
+    const r = a * Math.PI / 180, sn = Math.sin(r), cs = Math.cos(r), prof = new Float64Array(h * 2);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (m[y * w + x]) { const yy = Math.round(y * cs - (x - w / 2) * sn + h / 2); if (yy >= 0 && yy < h * 2) prof[yy]++; }
+    let s = 0; for (let i = 0; i < prof.length; i++) s += prof[i] * prof[i];
+    if (s > best) best = s;
+  }
+  return best / (n * n) * h;
+}
+function maskImg(t) { const d = new Uint8ClampedArray(t.w * t.h * 4); for (let i = 0; i < t.m.length; i++) { d[i * 4] = t.m[i]; d[i * 4 + 3] = 255; } return { data: d, width: t.w, height: t.h }; }
+function turnMask(t, k) { const r = turn90(maskImg(t), k), m = new Uint8Array(r.width * r.height); for (let i = 0; i < m.length; i++) m[i] = r.data[i * 4]; return { m, w: r.width, h: r.height }; }
+// upside down? In handwriting more ink sticks up above the letters' middle band (capitals, b d h k l t,
+// numbers) than hangs below it (g j p q y). Returns ink above minus ink below the bands, over all lines
+function hangScore(t) {
+  const { m, w, h } = t, prof = new Float64Array(h);
+  for (let y = 0; y < h; y++) { let s = 0; for (let x = 0; x < w; x++) s += m[y * w + x]; prof[y] = s; }
+  let mx = 0; for (let y = 0; y < h; y++) if (prof[y] > mx) mx = prof[y];
+  let score = 0, y = 0;
+  while (y < h) {
+    if (prof[y] < mx * 0.06) { y++; continue; }
+    let e = y; while (e < h && prof[e] >= mx * 0.06) e++;
+    let bm = 0; for (let k = y; k < e; k++) if (prof[k] > bm) bm = prof[k];
+    let c0 = -1, c1 = -1; for (let k = y; k < e; k++) if (prof[k] >= bm * 0.5) { if (c0 < 0) c0 = k; c1 = k; }
+    if (e - y >= 4) { for (let k = y; k < c0; k++) score += prof[k]; for (let k = c1 + 1; k < e; k++) score -= prof[k]; }
+    y = e;
+  }
+  return score;
+}
+// a slip photographed sideways or upside down -> upright. turn: quarter turns clockwise that were made
+export function uprightSlip(img) {
+  const t = textMask(img), across = rowScore(t.m, t.w, t.h), tt = turnMask(t, 1), down = rowScore(tt.m, tt.w, tt.h);
+  let k;
+  if (down > across * 1.15) k = hangScore(tt) >= hangScore(turnMask(t, 3)) ? 1 : 3;
+  else k = hangScore(t) >= hangScore(turnMask(t, 2)) ? 0 : 2;
+  if (globalThis.DBG) console.log('or', across.toFixed(2), down.toFixed(2), k);
+  return { img: k ? turn90(img, k) : img, turn: k };
+}
+// the main sheet: the biggest light area (writing on it counts as part of it). Returns a per-pixel map
+function sheetMap(g, w, h) {
+  const t = otsu(g), light = new Uint8Array(w * h), R = Math.max(2, Math.round(Math.min(w, h) / 60));
+  for (let i = 0; i < w * h; i++) light[i] = g[i] > t ? 1 : 0;
+  // close small dark gaps (writing, lines) inside the sheet
+  const c = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let on = 0; for (let dy = -R; dy <= R && !on; dy += R) for (let dx = -R; dx <= R; dx += R) { const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < w && yy < h && light[yy * w + xx]) { on = 1; break; } } c[y * w + x] = on; }
+  const lab = new Int32Array(w * h), st = new Int32Array(w * h); let id = 0, best = 0, bn = 0;
+  for (let p0 = 0; p0 < w * h; p0++) {
+    if (!c[p0] || lab[p0]) continue; id++; let sp = 0, n = 0; st[sp++] = p0; lab[p0] = id;
+    while (sp) { const p = st[--sp], x = p % w; n++; for (const q of [p - 1, p + 1, p - w, p + w]) { if (q < 0 || q >= w * h || (q === p - 1 && x === 0) || (q === p + 1 && x === w - 1)) continue; if (c[q] && !lab[q]) { lab[q] = id; st[sp++] = q; } } }
+    if (n > bn) { bn = n; best = id; }
+  }
+  const out = new Uint8Array(w * h); for (let i = 0; i < w * h; i++) out[i] = lab[i] === best ? 1 : 0;
+  return out;
+}
+// tilt of the writing from the letter pieces alone
+function textSkew(t) {
+  const pts = []; for (let y = 0; y < t.h; y++) for (let x = 0; x < t.w; x++) if (t.m[y * t.w + x]) pts.push(x, y);
+  const score = a => { const r = a * Math.PI / 180, sn = Math.sin(r), cs = Math.cos(r), prof = new Float64Array(t.h * 2); for (let i = 0; i < pts.length; i += 2) { const yy = Math.round(pts[i + 1] * cs - (pts[i] - t.w / 2) * sn + t.h / 2); if (yy >= 0 && yy < prof.length) prof[yy]++; } let s = 0; for (let i = 0; i < prof.length; i++) s += prof[i] * prof[i]; return s; };
+  let best = 0, bv = -1;
+  for (let a = -12; a <= 12; a += 1) { const v = score(a); if (v > bv) { bv = v; best = a; } }
+  for (let a = best - 0.75; a <= best + 0.75; a += 0.25) { const v = score(a); if (v > bv) { bv = v; best = a; } }
+  return best;
+}
+// photo of a slip or a list sheet -> { img: upright and level, boxes: one per written line, in reading order
+// (left column top to bottom, then the next column) }. Works from the letter pieces themselves, so the
+// table, tape, a hand or the sheet's edges don't make lines
+export function readingLines(img) {
+  const up = uprightSlip(img), a = textSkew(textMask(up.img, 800));
+  const lev = Math.abs(a) >= 0.75 ? rotateImg(up.img, a) : up.img;
+  const t = textMask(lev, 1600, true), s = small(lev, 1600), sheet = sheetMap(s.g, s.w, s.h), K = 1 / t.k;
+  // only pieces well inside the sheet: its torn edge, tape and things lying next to it go
+  const off = new Uint32Array((t.w + 1) * (t.h + 1));
+  for (let y = 0; y < t.h; y++) { let a = 0; for (let x = 0; x < t.w; x++) { a += sheet[y * t.w + x] ? 0 : 1; off[(y + 1) * (t.w + 1) + x + 1] = off[y * (t.w + 1) + x + 1] + a; } }
+  const offIn = (x0, y0, x1, y1) => { x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(t.w, x1); y1 = Math.min(t.h, y1); const W1 = t.w + 1; return off[y1 * W1 + x1] - off[y0 * W1 + x1] - off[y1 * W1 + x0] + off[y0 * W1 + x0]; };
+  const mg = Math.max(4, Math.round(Math.min(t.w, t.h) * 0.015));
+  let cs = t.comps.filter(c => sheet[((c.y0 + c.y1) >> 1) * t.w + ((c.x0 + c.x1) >> 1)] && offIn(c.x0 - mg, c.y0 - mg, c.x1 + mg + 1, c.y1 + mg + 1) === 0);
+  if (!cs.length) return { img: lev, boxes: [], turn: up.turn, angle: a };
+  const hs = cs.filter(c => c.n > 20).map(c => c.y1 - c.y0 + 1).sort((p, q) => p - q), med = Math.max(6, hs.length ? hs[hs.length >> 1] : 10);
+  // a piece much taller than the letters is a tick, a bracket or a mark: it joins a line but doesn't stretch it
+  const body = cs.filter(c => c.y1 - c.y0 + 1 <= med * 3 && c.n > 6).sort((p, q) => (p.y0 + p.y1) - (q.y0 + q.y1));
+  const lines = [];
+  for (const c of body) {
+    const cy = (c.y0 + c.y1) / 2;
+    const ch = c.y1 - c.y0 + 1;
+    let hit = null, hd = Infinity;
+    // a line keeps its own middle and letter height, so it can't creep down onto the next line
+    for (const L of lines) { const d = Math.abs(cy - L.cy); if (d <= Math.max(Math.min(L.hh, med * 1.6), Math.min(ch, med * 1.6)) * 0.6 && d < hd) { hd = d; hit = L; } }
+    if (hit) { hit.p.push(c); hit.y0 = Math.min(hit.y0, c.y0); hit.y1 = Math.max(hit.y1, c.y1); const k = hit.p.length; hit.cy += (cy - hit.cy) * (c.n / (hit.ink += c.n)); hit.hh += (ch - hit.hh) / k; }
+    else lines.push({ y0: c.y0, y1: c.y1, cy, hh: ch, ink: c.n, p: [c] });
+  }
+  for (const c of cs) if (!body.includes(c) && c.y1 - c.y0 + 1 > med * 3) {
+    let bestL = null, bo = 0; for (const L of lines) { const o = Math.min(L.y1, c.y1) - Math.max(L.y0, c.y0); if (o > bo) { bo = o; bestL = L; } }
+    if (bestL) bestL.p.push(c);
+  }
+  // pieces of one line that started apart (a tall capital, a low word) and sit side by side: join them
+  for (let again = true; again;) {
+    again = false; lines.sort((p, q) => p.cy - q.cy);
+    for (let i = 0; i < lines.length && !again; i++) for (let j = i + 1; j < lines.length && !again; j++) {
+      const A = lines[i], B = lines[j], o = Math.min(A.cy + A.hh / 2, B.cy + B.hh / 2) - Math.max(A.cy - A.hh / 2, B.cy - B.hh / 2);
+      if (o >= Math.min(A.hh, B.hh) * 0.5) { A.p.push(...B.p); A.y0 = Math.min(A.y0, B.y0); A.y1 = Math.max(A.y1, B.y1); A.cy = (A.cy * A.ink + B.cy * B.ink) / (A.ink + B.ink); A.hh = Math.max(A.hh, B.hh); A.ink += B.ink; lines.splice(j, 1); again = true; }
+    }
+  }
+  // split a line where there is a wide empty gap: two columns side by side
+  const segs = [];
+  for (const L of lines) {
+    const p = L.p.filter(c => c.y1 - c.y0 + 1 <= med * 3).sort((q, r) => q.x0 - r.x0); let cur = null;
+    for (const c of p) {
+      if (cur && c.x0 - cur.x1 > Math.max(med * 3, (L.y1 - L.y0 + 1) * 2.5)) { segs.push(cur); cur = null; }
+      if (!cur) cur = { x0: c.x0, x1: c.x1, y0: c.y0, y1: c.y1, n: 0, k: 0 };
+      cur.x0 = Math.min(cur.x0, c.x0); cur.x1 = Math.max(cur.x1, c.x1); if (c.y1 - c.y0 + 1 <= med * 3) { cur.y0 = Math.min(cur.y0, c.y0); cur.y1 = Math.max(cur.y1, c.y1); } cur.n += c.n; cur.k++;
+    }
+    if (cur) segs.push(cur);
+  }
+  const good = segs.filter(g => g.n > med * med * 0.6 && g.x1 - g.x0 + 1 >= med * 0.8);
+  // columns: segments whose left edges line up
+  const W = t.w, colOf = g => good.filter(o => o.x0 < g.x0 - W * 0.12).length ? null : 0;
+  good.sort((p, q) => p.x0 - q.x0); const cols = [];
+  for (const g of good) { let c = cols.find(c => Math.abs(c.x - g.x0) < W * 0.12 || (g.x0 < c.r && g.x0 >= c.x)); if (!c) { c = { x: g.x0, r: g.x1, s: [] }; cols.push(c); } c.s.push(g); c.r = Math.max(c.r, g.x1); }
+  void colOf;
+  const order = []; cols.sort((p, q) => p.x - q.x).forEach(c => c.s.sort((p, q) => p.y0 - q.y0).forEach(g => order.push(g)));
+  const boxes = order.slice(0, MAX_LINES * 3).map(g => {
+    const ph = Math.round((g.y1 - g.y0 + 1) * 0.3);
+    const x = Math.max(0, Math.floor((g.x0 - ph) * K)), y = Math.max(0, Math.floor((g.y0 - ph) * K));
+    return { x, y, w: Math.min(lev.width, Math.ceil((g.x1 + ph) * K)) - x, h: Math.min(lev.height, Math.ceil((g.y1 + ph) * K)) - y };
+  });
+  return { img: lev, boxes, turn: up.turn, angle: a };
+}
 // whole photo -> the slip, levelled. crop=false keeps the whole picture (only levels it)
 export function prepSlip(img, crop) {
   let out = img, cut = null;
@@ -174,7 +332,19 @@ export function prepSlip(img, crop) {
       if (b.w > 40 && b.h > 40) { out = cropImg(img, b); cut = { l: b.x > 2, t: b.y > 2, r: b.x + b.w < img.width - 2, b: b.y + b.h < img.height - 2 }; }
     }
   }
-  const s2 = small(out, 500), a = skewAngle(inkMask(s2.g, s2.w, s2.h), s2.w, s2.h);
+  // tilt is measured only on the paper: the table's edges and grain would pull it towards level
+  const s2 = small(out, 500), m2 = inkMask(s2.g, s2.w, s2.h);
+  if (cut) {
+    const t2 = otsu(s2.g), R = Math.max(4, Math.round(Math.min(s2.w, s2.h) / 25)), W2 = s2.w + 1, I = new Float64Array(W2 * (s2.h + 1));
+    for (let y = 0; y < s2.h; y++) { let acc = 0; for (let x = 0; x < s2.w; x++) { acc += s2.g[y * s2.w + x]; I[(y + 1) * W2 + x + 1] = I[y * W2 + x + 1] + acc; } }
+    for (let y = 0; y < s2.h; y++) for (let x = 0; x < s2.w; x++) {
+      if (!m2[y * s2.w + x]) continue;
+      const x0 = Math.max(0, x - R), x1 = Math.min(s2.w, x + R + 1), y0 = Math.max(0, y - R), y1 = Math.min(s2.h, y + R + 1);
+      const mean = (I[y1 * W2 + x1] - I[y0 * W2 + x1] - I[y1 * W2 + x0] + I[y0 * W2 + x0]) / ((y1 - y0) * (x1 - x0));
+      if (mean <= t2) m2[y * s2.w + x] = 0;
+    }
+  }
+  const a = skewAngle(m2, s2.w, s2.h);
   if (Math.abs(a) >= 0.75) out = rotateImg(out, a);
   if (cut) out = trimDark(out);
   return { img: out, paper: !!cut, cut: cut, angle: a };
@@ -248,7 +418,7 @@ export function findLines(img) {
     const stack = [b];
     while (stack.length) {
       const c = stack.pop(), ht = c.y1 - c.y0;
-      if (ht > med * 2.2) {
+      if (ht > med * 3) {
         let best = -1, bv = Infinity;
         for (let y = c.y0 + Math.round(med * 0.6); y < c.y1 - Math.round(med * 0.6); y++) if (sm[y] < bv) { bv = sm[y]; best = y; }
         if (best > 0) { stack.push({ y0: best, y1: c.y1 }, { y0: c.y0, y1: best }); continue; }
