@@ -1921,6 +1921,8 @@ const Sync = (function () {
     try { window.localStorage.setItem(DEV_KEY, n); } catch (e) { window.__cwDev = n; }
     return n;
   }
+  // The person's own name, typed after each PIN sign-in on this phone (Master sees it beside the phone)
+  function personLabel() { let n = ''; try { n = window.localStorage.getItem('cw_person') || ''; } catch (e) { } n = n.trim().slice(0, 40); return n ? '👤 ' + n + ' · ' : ''; }
   function devForget() { try { window.localStorage.removeItem(DEV_KEY); } catch (e) { } window.__cwDev = null; }
   function devLabel(id) {
     let ua = ''; try { ua = navigator.userAgent || ''; } catch (e) { }
@@ -1973,7 +1975,7 @@ const Sync = (function () {
   async function deviceBeat() {
     if (!me || !sb) return false;
     const id = devId();
-    const r = await sb.from('devices').upsert({ id: id, user_id: me.id, name: me.name, role: me.role, shop: me.shop, label: await devLabelFull(id), last_seen: new Date().toISOString() }, { onConflict: 'id' });
+    const r = await sb.from('devices').upsert({ id: id, user_id: me.id, name: me.name, role: me.role, shop: me.shop, label: personLabel() + await devLabelFull(id), last_seen: new Date().toISOString() }, { onConflict: 'id' });
     if (r.error) return false; // devices table not ready: never block the app
     const g = await sb.from('devices').select('revoked').eq('id', id).maybeSingle();
     return !!(g && g.data && g.data.revoked);
@@ -2394,8 +2396,10 @@ const Sync = (function () {
   function closeSheet() { $('#sheet-root').innerHTML = ''; }
 
   // ---------- Screens ----------
+  let nameFor = null;
   function loginHtml() {
     if (location.hash === '#setup') return setupHtml();
+    if (nameFor) return '<div class="login"><div class="logo">👤</div><h1>What is your name?</h1><p>' + esc(nameFor.name) + '</p><form data-form="whoami"><input name="f_name" maxlength="40" placeholder="Your name" autocomplete="off"><div class="err">' + esc(loginErr) + '</div><button class="btn primary big">Continue</button></form></div>';
     return '<div class="login"><div class="logo">🎂</div><h1>Cake World</h1><p>Production · Orders · Bakery</p>' +
       (busy ? '<div class="loading">' + esc(busy) + '</div>' :
         '<form data-form="login"><input type="password" name="f_pin" inputmode="numeric" maxlength="8" placeholder="Enter your PIN" autocomplete="off"><div class="err">' + esc(loginErr) + '</div><button class="btn primary big">Sign in</button></form>') +
@@ -3531,6 +3535,9 @@ const Sync = (function () {
     render();
   }
   async function startSession(u) {
+    let pn = ''; try { pn = localStorage.getItem('cw_person') || ''; } catch (e) { }
+    if (!pn.trim()) { nameFor = u; busy = ''; render(); return; }
+    nameFor = null;
     me = u; busy = 'Loading data…'; loginErr = ''; render();
     try { S = await Sync.loadAll(); }
     catch (e) { me = null; busy = ''; loginErr = 'Could not load data: ' + msgOf(e); try { await Sync.signOut(); } catch (x) { } render(); return; }
@@ -3554,7 +3561,7 @@ const Sync = (function () {
     pin = String(pin || '').trim();
     if (!/^\d{4,8}$/.test(pin)) { loginErr = 'Enter your PIN (numbers only)'; render(); return; }
     busy = 'Signing in…'; loginErr = ''; render();
-    try { const u = await Sync.signIn(pin); if (!u) throw new Error('Could not sign in'); try { await Sync.deviceDrop(); } catch (x) { } await startSession(u); }
+    try { const u = await Sync.signIn(pin); if (!u) throw new Error('Could not sign in'); try { await Sync.deviceDrop(); } catch (x) { } try { localStorage.removeItem('cw_person'); } catch (x) { } await startSession(u); }
     catch (e) { busy = ''; loginErr = msgOf(e); render(); }
   }
   // ---------- Lists for the Sales manager (print / save as PDF) ----------
@@ -4687,6 +4694,7 @@ const Sync = (function () {
     const showErr = m => { const b = $('#ferr'); if (b) b.textContent = m; else toast(m); };
     let r;
     if (kind === 'login') { doLogin(val(f, 'pin')); return; }
+    if (kind === 'whoami') { const nm = String(val(f, 'name') || '').replace(/\s+/g, ' ').trim(); if (nm.length < 2) { loginErr = 'Type your name'; render(); return; } try { localStorage.setItem('cw_person', nm.slice(0, 40)); } catch (x) { } loginErr = ''; const u = nameFor; nameFor = null; startSession(u); return; }
     if (kind === 'setup') { doSetup(f); return; }
     if (kind === 'devout') { doDevOut(val(f, 'id')); return; }
     if (kind === 'inew') {
