@@ -2089,6 +2089,7 @@ const Sync = (function () {
   }
 
   // ---- live updates ----
+  const devAlerted = {};
   function apply(table, p) {
     if (!S) return;
     const type = p.eventType, row = type === 'DELETE' ? p.old : p.new;
@@ -2108,7 +2109,7 @@ const Sync = (function () {
       if (type !== 'DELETE') { const o = fromReq(row); upsertIn(S.requests, o); S.requests.sort((a, b) => b.at - a.at); snap.req.set(o.id, reqRow(o)); info.entry = o; }
     } else if (table === 'devices') {
       if (type !== 'DELETE' && row.id === devPeek() && row.revoked) info.kicked = true;
-      if (me && me.role === 'master') { S.devices = S.devices || []; if (type === 'DELETE') S.devices = S.devices.filter(d => d.id !== row.id); else upsertIn(S.devices, fromDev(row)); }
+      if (me && me.role === 'master') { S.devices = S.devices || []; if (type === 'INSERT' && row.id !== devPeek() && !devAlerted[row.id]) { devAlerted[row.id] = 1; info.newDev = true; info.entry = fromDev(row); } if (type === 'DELETE') S.devices = S.devices.filter(d => d.id !== row.id); else upsertIn(S.devices, fromDev(row)); }
     } else if (table === 'settings') {
       if (row.key === 'foodCostLimit' && Number(row.value) > 0) { S.settings.foodCostLimit = Number(row.value); snap.limit = Number(row.value); }
     }
@@ -3487,6 +3488,7 @@ const Sync = (function () {
   function notifyFor(i) {
     if (!me || !i.entry) return;
     const e = i.entry; let msg = '';
+    if (i.table === 'devices') { if (i.newDev && me.role === 'master') { toast('📱 New phone signed in: ' + (e.name || '?') + ' · ' + e.label); chime(); } return; }
     if (i.table === 'bakery_requests') {
       if (me.role === 'bakery' && i.type === 'INSERT') msg = '🍰 New request: ' + e.shop + ' · ' + (e.type || e.item);
       else if (me.role !== 'bakery' && e.status === 'ready' && i.prevStatus === 'pending' && e.readyBy !== me.name) msg = '🍰 Bakery: ' + (e.type || e.item) + ' is Ready';
@@ -3740,7 +3742,7 @@ const Sync = (function () {
       h += '<div class="row" style="margin-top:8px"><div class="grow"><b>' + esc(n) + '</b></div><span class="chip ' + (g.length > 2 ? 'wait' : 'grey') + '">' + g.length + (g.length === 1 ? ' phone' : ' phones') + '</span></div>';
       g.forEach(d => {
         const on = now - d.lastSeen < 6 * 60000;
-        h += '<div class="row" style="padding-left:6px"><div class="grow"><div>' + (on ? '🟢 ' : '⚪ ') + esc(d.label) + (d.id === mine ? ' <span class="chip okc">this phone</span>' : '') + '</div><div class="muted">' + (on ? 'online now' : 'last seen ' + esc(agoText(d.lastSeen))) + '</div></div>' +
+        h += '<div class="row" style="padding-left:6px"><div class="grow"><div>' + (on ? '🟢 ' : '⚪ ') + esc(d.label) + (d.id === mine ? ' <span class="chip okc">this phone</span>' : '') + (d.firstSeen && now - d.firstSeen < 86400000 && d.id !== mine ? ' <span class="chip wait">🆕 new · ' + esc(agoText(d.firstSeen)) + '</span>' : '') + '</div><div class="muted">' + (on ? 'online now' : 'last seen ' + esc(agoText(d.lastSeen))) + '</div></div>' +
           (d.id === mine ? '' : d.revoked ? '<span class="chip grey">logging out…</span> <button class="btn sec" style="width:auto;padding:8px 12px" data-act="devrm" data-id="' + esc(d.id) + '">Remove</button>' : '<button class="btn bad" style="width:auto;padding:8px 12px" data-act="devout" data-id="' + esc(d.id) + '">Log out</button>') + '</div>';
       });
     });
