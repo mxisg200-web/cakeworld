@@ -1,8 +1,9 @@
+// Old app copies are cleared on update; the slip reader's saved model and shared files are kept.
 // Keeps the app opening even with weak internet. Always tries the network first, so updates arrive by themselves.
 const V = 'cw-v3';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
-self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => /^cw-v/.test(k) && k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {
   const r = e.request;
   // Share from WhatsApp / Files straight into the app (Android "Share" menu): keep the files, then open the app

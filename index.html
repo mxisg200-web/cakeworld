@@ -2071,17 +2071,18 @@ const Sync = (function () {
     c.getContext('2d').drawImage(video, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.85).split(',')[1];
   }
   async function scanList(file, menu) { return scanListB64(await scanPhoto(file), menu); }
+  // Reads the slip on this phone with our own free reader (scan-reader.mjs): no Google, no paid service.
+  let scanReader = null;
   async function scanListB64(b64, menu) {
-    const g = await sb.auth.getSession(), tok = g && g.data && g.data.session && g.data.session.access_token;
-    if (!tok) throw new Error('Please sign in again');
-    const ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, 70000); let res;
-    try { res = await fetch(SB_URL + '/functions/v1/scan-list', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok, apikey: SB_KEY }, body: JSON.stringify({ image: b64, mime: 'image/jpeg', menu: menu }), signal: ctl.signal }); }
-    catch (e) { throw new Error(e && e.name === 'AbortError' ? 'Reading the photo took too long. Try again.' : 'No internet connection'); }
-    finally { clearTimeout(tm); }
-    let j = null; try { j = await res.json(); } catch (e) { }
-    if (res.status === 404) throw new Error('The photo reading is not set up yet. Ask YMR.');
-    if (!res.ok || !j) throw new Error((j && j.error) || ('Reading failed (' + res.status + ')'));
-    return j;
+    if (!scanReader) scanReader = import('./scan-reader.mjs').catch(function (e) { scanReader = null; throw new Error('Could not load the slip reader. Check the internet once and try again.'); });
+    const r = await scanReader;
+    let shown = false;
+    r.onProgress(function (p) {
+      const el = document.getElementById('liveHint') || document.getElementById('scanMsg');
+      if (el) { el.textContent = '⏳ Getting the slip reader ready (only the first time)… ' + p + '%'; shown = true; }
+    });
+    try { return await r.readSlip(b64, Logic, 'image/jpeg'); }
+    finally { const h = document.getElementById('liveHint'); if (shown && h) h.textContent = 'Hold one slip still for 1 second'; }
   }
   async function erpSave(rep, fileName) {
     const d = await sb.from('erp_reports').delete().eq('shop', rep.shop).eq('kind', rep.kind).eq('period_from', rep.from).eq('period_to', rep.to);
@@ -3736,7 +3737,7 @@ const Sync = (function () {
     } catch (e) {
       const msg = msgOf(e);
       if (liveBusyMsg(msg) && (job.tries || 0) < 3) {
-        job.tries = (job.tries || 0) + 1; job.it.html = '⏳ Google is busy, trying again (' + job.tries + ' of 3)…';
+        job.tries = (job.tries || 0) + 1; job.it.html = '⏳ Trying again (' + job.tries + ' of 3)…';
         const base = (typeof __liveFast !== 'undefined' && __liveFast) ? 5 : 3000;
         setTimeout(function () { if (live === s) { s.q.push(job); liveNext(); } }, base * job.tries);
       } else {
