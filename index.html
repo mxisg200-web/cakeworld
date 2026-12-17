@@ -101,6 +101,7 @@ nav .in{display:flex;width:100%;max-width:560px}
 nav button{flex:1;border:0;background:transparent;padding:9px 1px 8px;color:var(--mut);font-size:11.5px;font-weight:600;position:relative}
 nav button .e{display:block;font-size:22px;line-height:1.1}
 nav button.on{color:var(--pri)}
+nav .in.n8 button{font-size:10px;min-width:0;overflow:hidden}nav .in.n8 button .e{font-size:20px}
 nav .badge{position:absolute;top:4px;left:calc(50% + 8px);background:var(--bad);color:#fff;border-radius:999px;font-size:11px;min-width:18px;height:18px;line-height:18px;padding:0 5px}
 .scrim{position:fixed;inset:0;background:rgba(30,15,10,.45);z-index:20}
 .sheet{position:fixed;left:0;right:0;bottom:0;margin:0 auto;max-width:560px;background:#fff;border-radius:22px 22px 0 0;padding:10px 18px 22px;z-index:21;max-height:90vh;overflow:auto}
@@ -110,6 +111,10 @@ label{display:block;font-weight:600;font-size:14px;margin:12px 0 5px}
 input[type=text],input[type=number],input[type=date],input[type=password],select,textarea{width:100%;border:1.5px solid var(--line);border-radius:12px;padding:12px;background:#fff;min-height:46px}
 input:focus,select:focus,textarea:focus{outline:2px solid var(--pri);border-color:var(--pri)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.rcw{width:100%;border-collapse:collapse;font-size:13px}.rcw th,.rcw td{border-bottom:1px solid var(--line);padding:6px 5px;text-align:left;vertical-align:top}.rcw thead th{font-size:14px}
+.rcl{display:grid;grid-template-columns:1fr 78px 66px;gap:6px;margin-bottom:6px}.rcl input,.rcl select{min-width:0}
+.rcp{padding:8px 0;border-top:1px solid var(--line)}.rcx{color:#C0392B;font-weight:700}.rcok{color:#2E7D4F;font-weight:600}
+@media (orientation:portrait){.rcw .sh:not(.on){display:none}}@media (orientation:landscape){.rcshops{display:none}}
 .err{color:var(--bad);font-weight:600;font-size:14px;min-height:20px;margin:8px 0 4px}
 .fixed{padding:12px;border-radius:12px;background:var(--pri2);font-weight:600}
 .sheet .btn{width:100%;margin-top:6px}
@@ -1808,7 +1813,116 @@ const Logic = (function () {
   function monthRange(s) { const d = parse(s); return { from: ymd(new Date(d.getFullYear(), d.getMonth(), 1)), to: ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0)) }; }
   function addMonths(s, n) { const d = parse(s); return ymd(new Date(d.getFullYear(), d.getMonth() + n, 1)); }
 
-  return { editBakeryOrder, deleteBakeryOrder, deleteBakeryDay, SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, frameDiff, frameEdge, liveStep, paperIn, LIVE_PAPER, ONLINE, BENTO_NAMES, onlineOrders, markOnlineReady, onlineCutoff, pruneOnline, outNote, onlineGiven, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
+  // ===== Recipes, cost and margin (Master only). A cake with no recipe is left out of these numbers; nothing else changes. =====
+  const RC_SIZE = { '1 Kg': 1, '500 gm': 0.5 };
+  const RC_PACK = ['Box', 'Knife', 'Candle', 'Other'];
+  function rcKey(n) { return String(n == null ? '' : n).trim().replace(/\s+/g, ' ').toLowerCase(); }
+  function rcBaseUnit(u) { return u === 'g' ? 'kg' : u === 'ml' ? 'ltr' : 'pcs'; }
+  function rcEmpty() { return { ing: {}, pack: { '1 Kg': {}, '500 gm': {} }, items: {}, ids: {}, bookAt: 0 }; }
+  // book = { ing: {key:{n,u,rs,pk}}, pack: {'1 Kg':{Box:..}, '500 gm':{..}}, items: {key:{name,type,lines:[{n,q,u}],price,cost,pack}} }
+  function rcPackCost(book, size) { const p = (book.pack && book.pack[size]) || {}; return RC_PACK.reduce((a, k) => a + (Number(p[k]) > 0 ? Number(p[k]) : 0), 0); }
+  function rcIngCost(book, item, factor) {
+    let cost = 0; const missing = [];
+    (item.lines || []).forEach(l => {
+      const g = book.ing[rcKey(l.n)], q = Number(l.q) || 0;
+      if (!g || !(Number(g.rs) > 0)) { if (missing.indexOf(l.n) < 0) missing.push(l.n); return; }
+      cost += Number(g.rs) * (l.u === 'pcs' ? q : q / 1000) * factor;
+    });
+    return { cost: cost, missing: missing };
+  }
+  // Cost, price, profit for one cake size or one piece of an "other" item
+  function rcCost(book, item, size) {
+    if (!item) return null;
+    if (item.type === 'other') {
+      const ic = rcIngCost(book, item, 1), manual = Number(item.cost) > 0 ? Number(item.cost) : 0;
+      const ingr = manual || ic.cost, pack = Number(item.pack) > 0 ? Number(item.pack) : 0, price = Number(item.price) > 0 ? Number(item.price) : 0;
+      const cost = ingr + pack, profit = price - cost;
+      return { ingr: ingr, pack: pack, cost: cost, price: price, profit: profit, margin: price ? profit / price * 100 : 0, missing: manual ? [] : ic.missing };
+    }
+    const f = RC_SIZE[size] || 1, ic = rcIngCost(book, item, f), pack = rcPackCost(book, size || '1 Kg');
+    const pr = PRICES[item.name], price = pr ? (f === 0.5 ? pr[1] : pr[0]) : 0, cost = ic.cost + pack, profit = price - cost;
+    return { ingr: ic.cost, pack: pack, cost: cost, price: price, profit: profit, margin: price ? profit / price * 100 : 0, missing: ic.missing };
+  }
+  // Check and clean a recipe before it is saved. Returns the item, or an error.
+  function rcCheck(book, d) {
+    const type = d.type === 'other' ? 'other' : 'cake';
+    const name = String(d.name || '').trim().replace(/\s+/g, ' ');
+    if (!name) return fail('Type the item name');
+    if (type === 'cake' && !PRICES[name]) return fail('Choose a cake from the menu');
+    if (type === 'other' && PRICES[name]) return fail(name + ' is a menu cake. Add it from the cake list');
+    if (name.length > 60) return fail('Name is too long');
+    const lines = [], seen = {}, units = {};
+    for (const l of (d.lines || [])) {
+      const n = String(l.n || '').trim().replace(/\s+/g, ' '), qs = String(l.q == null ? '' : l.q).trim();
+      if (!n && !qs) continue;
+      if (!n) return fail('Type the ingredient name for ' + qs);
+      if (n.length > 60) return fail('Ingredient name is too long');
+      const q = Number(qs), u = ['g', 'ml', 'pcs'].indexOf(l.u) >= 0 ? l.u : 'g';
+      if (!(q > 0) || !isFinite(q)) return fail('Type how much ' + n + ' (more than 0)');
+      const k = rcKey(n);
+      if (seen[k]) return fail(n + ' is written twice');
+      seen[k] = 1;
+      const g = book.ing[k], want = rcBaseUnit(u);
+      if (g && g.u && g.u !== want) return fail(n + ' is counted in ' + g.u + '. Use ' + (g.u === 'kg' ? 'g' : g.u === 'ltr' ? 'ml' : 'pcs'));
+      units[k] = want;
+      lines.push({ n: g ? g.n : n, q: q, u: u });
+    }
+    const out = { name: name, type: type, lines: lines };
+    if (type === 'other') {
+      const num = v => { const s = String(v == null ? '' : v).trim(); return s === '' ? 0 : Number(s); };
+      const price = num(d.price), cost = num(d.cost), pack = num(d.pack);
+      if (!(price > 0) || !isFinite(price)) return fail('Type the selling price ₹');
+      if (!(cost >= 0) || !isFinite(cost) || !(pack >= 0) || !isFinite(pack)) return fail('Cost must be 0 or more');
+      if (!cost && !lines.length) return fail('Type the cost ₹, or its ingredients');
+      out.price = price; out.cost = cost; out.pack = pack;
+    } else if (!lines.length) return fail('Write at least one ingredient');
+    return { ok: true, item: out, units: units };
+  }
+  // Which recipe a production line uses, and how many kg / pieces of it
+  function rcFor(book, e) {
+    if (!e || !(Number(e.qty) > 0) || e.auto || e.given) return null;
+    if (e.model) { const it = book.items[rcKey(e.flavor)]; return it && it.type !== 'other' ? { item: it, factor: (Number(e.weight) || 0) * e.qty, size: null, model: true } : null; }
+    if (e.other) { const it = book.items[rcKey(e.item)]; return it && it.type === 'other' ? { item: it, factor: e.qty, size: null } : null; }
+    const it = book.items[rcKey(e.cake)]; return it && it.type !== 'other' ? { item: it, factor: (RC_SIZE[e.size] || 1) * e.qty, size: e.size } : null;
+  }
+  // Month numbers per shop: expected ingredient use from what was made, money, and what was bought
+  function rcMonth(s, book, shops, from, to) {
+    const out = {};
+    shops.forEach(sh => { out[sh] = { use: {}, bought: {}, noPack: {}, made: 0, covered: 0, sales: 0, ingr: 0, pack: 0, noRecipe: {} }; });
+    (s.production || []).forEach(e => {
+      const o = out[e.shop]; if (!o || e.date < from || e.date > to || !(Number(e.qty) > 0) || e.auto || e.given) return;
+      o.made += e.qty;
+      const r = rcFor(book, e);
+      if (!r) { const nm = e.model ? e.flavor : e.other ? e.item : e.cake; if (nm) o.noRecipe[nm] = (o.noRecipe[nm] || 0) + e.qty; return; }
+      o.covered += e.qty;
+      (r.item.lines || []).forEach(l => { const k = rcKey(l.n); o.use[k] = (o.use[k] || 0) + (l.u === 'pcs' ? l.q : l.q / 1000) * r.factor; });
+      if (r.item.type === 'other') { const c = rcCost(book, r.item); o.sales += c.price * e.qty; o.ingr += c.ingr * e.qty; o.pack += c.pack * e.qty; }
+      else if (r.model) { o.ingr += rcIngCost(book, r.item, r.factor).cost; }
+      else { const c = rcCost(book, r.item, r.size); o.sales += (Number(e.price) > 0 ? Number(e.price) : c.price) * e.qty; o.ingr += c.ingr * e.qty; o.pack += c.pack * e.qty; }
+    });
+    const addBought = (sh, name, qty, unit, date) => {
+      const o = out[sh]; if (!o || date < from || date > to) return;
+      const k = rcKey(name), g = book.ing[k]; if (!g || !(qty > 0)) return;
+      const u = rcKey(unit).replace(/s$/, '');
+      let v = null;
+      if (u === g.u || (u === '' && g.u === 'pcs') || (u === 'pc' && g.u === 'pcs') || (u === 'kgs' && g.u === 'kg')) v = qty;
+      else if (u === 'g' && g.u === 'kg') v = qty / 1000;
+      else if (u === 'ml' && g.u === 'ltr') v = qty / 1000;
+      else if (u === 'l' && g.u === 'ltr') v = qty;
+      else if (Number(g.pk) > 0) v = qty * Number(g.pk);
+      if (v === null) { o.noPack[k] = (o.noPack[k] || 0) + qty; return; }
+      o.bought[k] = (o.bought[k] || 0) + v;
+    };
+    (s.purchase || []).forEach(e => addBought(e.shop, e.item, Number(e.qty), e.unit || '', e.date));
+    (s.closing || []).forEach(e => {
+      if (!e.weekly || !e.ack || (e.state !== 'got' && e.state !== 'part')) return;
+      const got = String(e.got || ''), q = qtyOf(got); if (q == null) return;
+      const m = got.toLowerCase().match(/[a-z]+/); addBought(e.shop, e.item || e.text, q, m ? m[0] : '', e.date);
+    });
+    return out;
+  }
+  function rcExtra(use, bought) { return use > 0 && bought > 0 ? (bought - use) / use * 100 : null; }
+  return { RC_SIZE, RC_PACK, rcKey, rcBaseUnit, rcEmpty, rcPackCost, rcIngCost, rcCost, rcCheck, rcFor, rcMonth, rcExtra, editBakeryOrder, deleteBakeryOrder, deleteBakeryDay, SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, frameDiff, frameEdge, liveStep, paperIn, LIVE_PAPER, ONLINE, BENTO_NAMES, onlineOrders, markOnlineReady, onlineCutoff, pruneOnline, outNote, onlineGiven, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
 })();
 </script>
 
@@ -2010,7 +2124,7 @@ const Sync = (function () {
   }
   async function loadAll() {
     const st = L.newState(), ns = emptySnap();
-    const recs = await fetchAll('records', q => q);
+    const recs = await fetchAll('records', q => q.neq('kind', 'recipe'));
     recs.forEach(r => { if (REC_KINDS.indexOf(r.kind) < 0) return; const e = fromRec(r); st[r.kind].push(e); ns.rec.set(e.id, recRow(r.kind, e)); });
     const baks = await fetchAll('bakery_requests', q => q);
     baks.forEach(r => { const o = fromBak(r); (r.kind === 'sponge' ? st.sponge : st.items).push(o); ns.bak.set(o.id, bakRow(r.kind, o)); });
@@ -2023,9 +2137,60 @@ const Sync = (function () {
       const lg = await sb.from('activity_log').select('*').order('id', { ascending: false }).limit(100);
       if (!lg.error) st.log = (lg.data || []).map(r => ({ at: Date.parse(r.at), by: r.by_name, text: r.text, _p: true }));
       st.devices = await loadDevices();
+      try { st.recipe = await recipeLoad(); } catch (e) { st.recipe = L.rcEmpty(); }
     }
     S = st; snap = ns;
     return st;
+  }
+  // ---- Recipes, cost and margin (Master only): own rows in "records" (kind recipe), saved on their own so a refusal never blocks other saving ----
+  const RC_BOOK = L.hashId('cwrecipe|book');
+  const rcItemId = name => L.hashId('cwrecipe|item|' + L.rcKey(name));
+  function recipeApply(bk, row, id) {
+    bk.ids = bk.ids || {};
+    if (!row) { const k = bk.ids[id]; delete bk.ids[id]; if (k === '#book') { bk.ing = {}; bk.pack = { '1 Kg': {}, '500 gm': {} }; } else if (k) delete bk.items[k]; return; }
+    const d = row.data || {};
+    if (row.id === RC_BOOK) {
+      bk.ids[row.id] = '#book'; bk.ing = {}; (d.ing || []).forEach(g => { if (g && g.n) bk.ing[L.rcKey(g.n)] = { n: g.n, u: g.u || 'kg', rs: Number(g.rs) > 0 ? Number(g.rs) : null, pk: Number(g.pk) > 0 ? Number(g.pk) : null }; });
+      bk.pack = { '1 Kg': Object.assign({}, (d.pack || {})['1 Kg']), '500 gm': Object.assign({}, (d.pack || {})['500 gm']) };
+      bk.bookAt = Date.parse(row.created_at) || bk.bookAt || 0;
+    } else if (d.name) { const k = L.rcKey(d.name); bk.ids[row.id] = k; bk.items[k] = { name: d.name, type: d.type === 'other' ? 'other' : 'cake', lines: d.lines || [], price: d.price, cost: d.cost, pack: d.pack, by: row.by_name || '', id: row.id }; }
+  }
+  async function recipeLoad() {
+    const rows = await fetchAll('records', q => q.eq('kind', 'recipe'));
+    const bk = L.rcEmpty(); bk.ids = {};
+    rows.forEach(r => recipeApply(bk, r, r.id));
+    return bk;
+  }
+  async function recipeWrite(id, data) {
+    const date = L.ymd(new Date()), by = (me && me.name) || '';
+    const u = await sb.from('records').update({ data: data, date: date, by_name: by }).eq('id', id).select('id');
+    if (u.error) throw u.error;
+    if (u.data && u.data.length) return;
+    const r = await sb.from('records').insert({ id: id, kind: 'recipe', shop: 'YMR', date: date, data: data, by_name: by });
+    if (r.error) throw r.error;
+  }
+  function bookData(bk) { return { ing: Object.keys(bk.ing).map(k => bk.ing[k]), pack: bk.pack }; }
+  // Save one item (and the ingredient list when it changed). Local copy changes only after the server says yes.
+  async function recipeSaveItem(item, oldName, newIng) {
+    const bk = S.recipe, id = rcItemId(item.name);
+    if (newIng && newIng.length) {
+      const next = { ing: Object.assign({}, bk.ing), pack: bk.pack };
+      newIng.forEach(g => { next.ing[L.rcKey(g.n)] = g; });
+      await recipeWrite(RC_BOOK, bookData(next)); bk.ing = next.ing; bk.ids[RC_BOOK] = '#book';
+    }
+    const data = { name: item.name, type: item.type, lines: item.lines }; if (item.type === 'other') { data.price = item.price; data.cost = item.cost; data.pack = item.pack; }
+    await recipeWrite(id, data);
+    bk.items[L.rcKey(item.name)] = Object.assign({}, data, { id: id, by: (me && me.name) || '' }); bk.ids[id] = L.rcKey(item.name);
+    if (oldName && L.rcKey(oldName) !== L.rcKey(item.name)) await recipeDelete(oldName);
+  }
+  async function recipeDelete(name) {
+    const id = rcItemId(name), r = await sb.from('records').delete().eq('id', id).select('id');
+    if (r.error) throw r.error;
+    delete S.recipe.items[L.rcKey(name)]; delete S.recipe.ids[id];
+  }
+  async function recipeSaveBook(ing, pack) {
+    const bk = S.recipe, next = { ing: ing || bk.ing, pack: pack || bk.pack };
+    await recipeWrite(RC_BOOK, bookData(next)); bk.ing = next.ing; bk.pack = next.pack; bk.ids[RC_BOOK] = '#book';
   }
   // "Run out" note from Icing to Sales: sent straight away on its own, so a refusal never blocks other saving
   async function noticeSend(e) {
@@ -2038,7 +2203,7 @@ const Sync = (function () {
   async function refresh(days) {
     if (!S || pending || dirty) return;
     const from = L.addDays(L.ymd(new Date()), -(days || 7));
-    const recs = await fetchAll('records', q => q.gte('date', from));
+    const recs = await fetchAll('records', q => q.gte('date', from).neq('kind', 'recipe'));
     const seen = new Set();
     recs.forEach(r => { if (REC_KINDS.indexOf(r.kind) < 0) return; seen.add(r.id); const e = fromRec(r); upsertIn(S[r.kind], e); snap.rec.set(e.id, recRow(r.kind, e)); });
     REC_KINDS.forEach(k => { S[k] = S[k].filter(e => e.date < from || seen.has(e.id)); });
@@ -2056,7 +2221,7 @@ const Sync = (function () {
     snap.req.forEach((row, id) => { if (!rseen.has(id)) snap.req.delete(id); });
     const se = await sb.from('settings').select('*');
     if (!se.error) (se.data || []).forEach(r => { if (r.key === 'foodCostLimit' && Number(r.value) > 0) { S.settings.foodCostLimit = Number(r.value); snap.limit = Number(r.value); } });
-    if (me && me.role === 'master') S.devices = await loadDevices();
+    if (me && me.role === 'master') { S.devices = await loadDevices(); try { S.recipe = await recipeLoad(); } catch (e) { } }
   }
 
   // ---- saving: compare what the screen has with what the server has, send only the difference ----
@@ -2098,6 +2263,7 @@ const Sync = (function () {
     if (!row || !row.id && table !== 'settings') return;
     const info = { table: table, type: type, entry: null, prevStatus: null };
     if (table === 'records') {
+      if (me && me.role === 'master' && S.recipe && (row.kind === 'recipe' || (type === 'DELETE' && S.recipe.ids && S.recipe.ids[row.id]))) { recipeApply(S.recipe, type === 'DELETE' ? null : row, row.id); info.kind = 'recipe'; return hooks.change && hooks.change(info); }
       if (type === 'DELETE') { REC_KINDS.forEach(k => { S[k] = S[k].filter(e => e.id !== row.id); }); snap.rec.delete(row.id); }
       else if (REC_KINDS.indexOf(row.kind) >= 0) { const e = fromRec(row); upsertIn(S[row.kind], e); snap.rec.set(e.id, recRow(row.kind, e)); info.entry = e; info.kind = row.kind; }
     } else if (table === 'bakery_requests') {
@@ -2325,7 +2491,7 @@ const Sync = (function () {
     const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
     if (sub && sb) await sb.from('push_subs').delete().eq('endpoint', sub.endpoint);
   }
-  return { noticeSend, init, signIn, signOut, deviceBeat, deviceDrop, revokeDevice, removeDevice, deviceId: devId, session: loadMe, loadAll, refresh, push, subscribe, erpLoad, erpSave, scanList, scanListB64, scanFrame, scanWarm, scanSame, erpDelete, boardLoad, boardPeople, boardLogins, boardPersonAdd, boardClaim, boardPersonSet, boardPersonDelete, boardSend, boardUrl, boardDelete, boardSubscribe, boardUnsubscribe, chatLoad, chatSend, chatUrl, chatDelete, chatSubscribe, chatUnsubscribe, pushSave, pushDrop, unsubscribe, setup, staffSql, SLOTS, hooks, pendingCount: () => pending, isDirty: () => dirty, clearDirty: () => { dirty = false; }, state: () => S, _map: { recRow, fromRec, bakRow, fromBak, reqRow, fromReq, rowsOf, stable } };
+  return { recipeSaveItem, recipeDelete, recipeSaveBook, noticeSend, init, signIn, signOut, deviceBeat, deviceDrop, revokeDevice, removeDevice, deviceId: devId, session: loadMe, loadAll, refresh, push, subscribe, erpLoad, erpSave, scanList, scanListB64, scanFrame, scanWarm, scanSame, erpDelete, boardLoad, boardPeople, boardLogins, boardPersonAdd, boardClaim, boardPersonSet, boardPersonDelete, boardSend, boardUrl, boardDelete, boardSubscribe, boardUnsubscribe, chatLoad, chatSend, chatUrl, chatDelete, chatSubscribe, chatUnsubscribe, pushSave, pushDrop, unsubscribe, setup, staffSql, SLOTS, hooks, pendingCount: () => pending, isDirty: () => dirty, clearDirty: () => { dirty = false; }, state: () => S, _map: { recRow, fromRec, bakRow, fromBak, reqRow, fromReq, rowsOf, stable } };
 })();
 </script>
 
@@ -2409,7 +2575,7 @@ const Sync = (function () {
     return '<header><div><div class="who">' + esc(me.name) + '</div><div class="role">' + esc(L.ROLE_LABEL[me.role]) + ' · <span class="sync" id="syncb">' + esc(syncLabel()) + '</span></div></div><div style="display:flex;gap:8px"><button class="ghost" data-act="refresh" aria-label="Refresh">↻</button>' + (me.role === 'shop' ? '<button class="ghost" data-act="tab" data-tab="more" aria-label="More">☰</button>' : '') + '' + (me.role === 'master' ? '<button class="ghost" data-act="ana" aria-label="Analysis">📊</button>' : '') + (canBoard() ? '<button class="ghost" data-act="board" aria-label="Board">📣' + (boardUnread() ? '<span class="dot"></span>' : '') + '</button>' : '') + (canChat() ? '<button class="ghost" data-act="chat" aria-label="Chat">💬' + (chatUnread() ? '<span class="dot"></span>' : '') + '</button>' : '') + '<button class="ghost" data-act="logout">Sign out</button></div></header>';
   }
   function barHtml() {
-    if (me.role === 'bakery' || (me.role === 'sales' && tab === 'bakery')) return '';
+    if (me.role === 'bakery' || (me.role === 'sales' && tab === 'bakery') || tab === 'recipe') return '';
     const isEntry = tab === 'production' || tab === 'consumption' || tab === 'purchase';
     const em = effMode();
     const monthly = isEntry && em === 'month';
@@ -2430,8 +2596,8 @@ const Sync = (function () {
     const pend = me.role === 'master' ? L.pendingRequests(S).length : 0;
     const items = me.role === 'sales' ? [['counter', '📋', 'Counter'], ['online', '🛵', 'Online'], ['production', '🧁', 'Production'], ['bakery', '🍰', 'Bakery'], ['weekly', '🗓', 'Weekly'], ['lists', '📄', 'Lists']]
       : me.role === 'shop' ? [['counter', '📋', 'Counter'], ['online', '🛵', 'Online'], ['production', '🧁', 'Production'], ['consumption', '🧈', 'Used'], ['purchase', '🛒', 'Buy'], ['sponge', '🍰', 'Bakery'], ['closing', '🌙', 'Closing']]
-      : [['production', '🧁', 'Production'], ['consumption', '🧈', 'Used'], ['purchase', '🛒', 'Buy'], ['sponge', '🍰', 'Bakery'], ['lists', '📄', 'Lists']].concat(me.role === 'master' ? [['online', '🛵', 'Online']] : [], [['more', '☰', me.role === 'master' ? 'Approvals' : 'More']]);
-    return '<nav><div class="in">' + items.map(i => '<button class="' + (tab === i[0] || (tab === 'weekly' && i[0] === 'purchase') ? 'on' : '') + '" data-act="tab" data-tab="' + i[0] + '"><span class="e">' + i[1] + '</span>' + i[2] + (i[0] === 'more' && pend ? '<span class="badge">' + pend + '</span>' : '') + '</button>').join('') + '</div></nav>';
+      : [['production', '🧁', 'Production'], ['consumption', '🧈', 'Used'], ['purchase', '🛒', 'Buy'], ['sponge', '🍰', 'Bakery'], ['lists', '📄', 'Lists']].concat(me.role === 'master' ? [['online', '🛵', 'Online'], ['recipe', '📒', 'Recipe']] : [], [['more', '☰', me.role === 'master' ? 'Approvals' : 'More']]);
+    return '<nav><div class="in' + (items.length > 7 ? ' n8' : '') + '">' + items.map(i => '<button class="' + (tab === i[0] || (tab === 'weekly' && i[0] === 'purchase') ? 'on' : '') + '" data-act="tab" data-tab="' + i[0] + '"><span class="e">' + i[1] + '</span>' + i[2] + (i[0] === 'more' && pend ? '<span class="badge">' + pend + '</span>' : '') + '</button>').join('') + '</div></nav>';
   }
   function viewerNote() {
     const msg = { viewer: '👀 You can only view — you cannot add or change anything.', sales: '📋 Counter: send the cakes you need and see them turn ready. Production: what Icing made, with amounts. Bakery: ask for sponges. Weekly: the weekly purchase list.' }[me.role];
@@ -2735,6 +2901,166 @@ const Sync = (function () {
       act = msg + (me.role === 'master' ? '<button class="icon" data-act="fix" data-id="' + o.id + '">✎ Correct</button>' : '');
     }
     return '<div class="card sp"><div class="line"><div class="grow" style="flex:1"><b>🔒 ' + esc(o.type) + '</b><div class="muted">' + esc(o.shop) + ' · ordered by ' + esc(o.by) + '</div><div style="margin-top:4px">' + bakeryChip(o) + '</div><div class="nums"><span>Ordered <b>' + o.ordered + '</b></span><span>Received <b>' + (o.received === null ? '—' : o.received) + '</b></span></div></div>' + dotHtml(o) + '</div>' + (act ? '<div class="acts">' + act + '</div>' : '') + '</div>';
+  }
+  // ---------- Recipes, cost and margin (Master only) ----------
+  let rcView = 'list', rcQ = '', rcMon = '', rcShop = 'YMR', rcBusy = false;
+  const rcRs = n => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
+  const rcN = n => String(Math.round((Number(n) || 0) * 100) / 100);
+  const rcPct = n => (n >= 0 ? '' : '−') + Math.abs(Math.round(n)) + '%';
+  function rcBook() { if (!S.recipe) S.recipe = L.rcEmpty(); return S.recipe; }
+  function rcCakes() { const a = []; MENU.forEach(g => g.items.forEach(i => a.push(i[0]))); return a; }
+  function rcLine(c, label) {
+    return '<div class="muted">' + label + 'cost ' + rcRs(c.cost) + ' · sells ' + rcRs(c.price) + ' · <b style="color:' + (c.profit >= 0 ? '#2E7D4F' : '#C0392B') + '">profit ' + rcRs(c.profit) + ' (' + rcPct(c.margin) + ')</b></div>';
+  }
+  function rcTab() {
+    const bk = rcBook();
+    let h = '<div class="chips" style="margin-bottom:10px">' + [['list', '📒 Recipes'], ['prices', '💰 Prices & packing'], ['month', '📊 Monthly use']].map(v => '<button class="chip-b ' + (rcView === v[0] ? 'on' : '') + '" data-act="rcview" data-v="' + v[0] + '">' + v[1] + '</button>').join('') + '</div>';
+    if (rcView === 'prices') return h + rcPrices(bk);
+    if (rcView === 'month') return h + rcMonthView(bk);
+    return h + rcList(bk);
+  }
+  function rcList(bk) {
+    const q = rcQ.toLowerCase(), show = n => !q || n.toLowerCase().indexOf(q) >= 0 ? '' : ' style="display:none"';
+    const cakes = rcCakes(), todo = cakes.filter(n => !bk.items[L.rcKey(n)]);
+    const done = Object.keys(bk.items).map(k => bk.items[k]).sort((a, b) => a.name.localeCompare(b.name));
+    let h = '<input id="rcSearch" type="search" placeholder="🔍 Type a cake name" autocomplete="off" value="' + esc(rcQ) + '" style="width:100%;margin-bottom:10px">';
+    h += '<div class="note">Numbers show only for cakes whose recipe is added. Every other cake keeps working as before.</div>';
+    h += '<div class="card"><h4>Recipe not added yet (' + todo.length + ' of ' + cakes.length + ')</h4>' + (todo.length ? todo.map(n => '<div class="row rc-row" data-n="' + esc(n.toLowerCase()) + '"' + show(n) + '><div class="grow"><b>' + esc(n) + '</b></div><button class="icon" data-act="rcedit" data-name="' + esc(n) + '">+ Add</button></div>').join('') : '<div class="muted">All menu cakes have a recipe ✓</div>') + '</div>';
+    h += '<div class="card"><h4>Recipes added (' + done.length + ')</h4>' + (done.length ? done.map(it => {
+      let body;
+      if (it.type === 'other') { const c = L.rcCost(bk, it); body = rcLine(c, '1 pc: '); }
+      else { const a = L.rcCost(bk, it, '1 Kg'), b = L.rcCost(bk, it, '500 gm'); body = rcLine(a, '1 Kg: ') + rcLine(b, '½ Kg: '); }
+      const miss = L.rcCost(bk, it, '1 Kg').missing;
+      if (miss.length) body += '<div style="color:#b45309;font-size:13px">⚠ Price not set: ' + esc(miss.join(', ')) + '</div>';
+      return '<div class="row rc-row" data-n="' + esc(it.name.toLowerCase()) + '"' + show(it.name) + '><div class="grow"><b>' + esc(it.name) + (it.type === 'other' ? ' <span class="chip">other</span>' : '') + '</b>' + body + '</div><button class="icon" data-act="rcedit" data-name="' + esc(it.name) + '" data-type="' + it.type + '">✎</button></div>';
+    }).join('') : '<div class="muted">No recipe yet. Tap “+ Add” on a cake above.</div>') + '</div>';
+    h += '<button class="btn" data-act="rcother" style="width:100%">+ Other item (pastry etc.)</button>';
+    return h;
+  }
+  function rcForm(name, type) {
+    const bk = rcBook(), it = name ? bk.items[L.rcKey(name)] : null, other = type === 'other' || (it && it.type === 'other');
+    const lines = it ? it.lines || [] : [], n = Math.max(lines.length + 3, other ? 4 : 8);
+    const known = Object.keys(bk.ing).map(k => bk.ing[k].n), opts = known.concat(L.WEEKLY_PRODUCTS.filter(w => known.map(L.rcKey).indexOf(L.rcKey(w)) < 0));
+    let h = '<form data-form="rcsave" data-type="' + (other ? 'other' : 'cake') + '" data-name="' + esc(other ? '' : name) + '" data-old="' + esc(it ? it.name : '') + '">';
+    h += '<datalist id="rcIngList">' + opts.map(o => '<option value="' + esc(o) + '">').join('') + '</datalist>';
+    if (other) {
+      h += '<label>Item name</label><input name="f_name" value="' + esc(it ? it.name : '') + '" placeholder="Mango Pastry" maxlength="60">';
+      h += '<div class="two"><div><label>Selling price ₹ (1 pc)</label><input name="f_price" type="number" inputmode="decimal" min="0" step="any" value="' + esc(it && it.price ? it.price : '') + '"></div><div><label>Cost ₹ (1 pc)</label><input name="f_cost" type="number" inputmode="decimal" min="0" step="any" value="' + esc(it && it.cost ? it.cost : '') + '"></div></div>';
+      h += '<label>Packing ₹ (1 pc: box etc.)</label><input name="f_pack" type="number" inputmode="decimal" min="0" step="any" value="' + esc(it && it.pack ? it.pack : '') + '">';
+      h += '<p class="muted">Ingredients for 1 piece (optional). If you leave the cost empty, it is worked out from these.</p>';
+    } else {
+      h += '<div class="fixed">' + esc(name) + ' · for one 1 Kg cake</div><p class="muted">Write each ingredient and how much goes in one 1 Kg cake. ½ Kg is worked out by itself.</p>';
+    }
+    h += '<div id="rcLines">';
+    for (let i = 0; i < n; i++) h += rcRowHtml(lines[i], bk);
+    h += '</div><button type="button" class="btn sec" data-act="rcmore">+ More rows</button>';
+    h += '<div class="err" id="ferr"></div><button class="btn primary">Save</button>';
+    if (it) h += '<button type="button" class="btn sec" data-act="rcdel" data-name="' + esc(it.name) + '" style="color:#C0392B">Delete this recipe</button>';
+    h += '<button type="button" class="btn sec" data-act="close">Cancel</button></form>';
+    openSheet(other ? (it ? 'Change item' : 'Other item') : (it ? 'Change recipe' : 'Add recipe'), h);
+  }
+  function rcRowHtml(l, bk) {
+    l = l || {}; const g = l.n ? bk.ing[L.rcKey(l.n)] : null, u = l.u || (g ? (g.u === 'ltr' ? 'ml' : g.u === 'pcs' ? 'pcs' : 'g') : 'g');
+    return '<div class="rcl"><input data-rcn="1" list="rcIngList" placeholder="Ingredient" maxlength="60" value="' + esc(l.n || '') + '"><input data-rcq="1" type="number" inputmode="decimal" min="0" step="any" placeholder="Qty" value="' + esc(l.q || '') + '"><select data-rcu="1">' + ['g', 'ml', 'pcs'].map(x => '<option' + (x === u ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>';
+  }
+  function rcSubmit(kind, f) {
+    const bk = rcBook(), err = (m, id) => { const b = document.getElementById(id || 'ferr'); if (b) b.textContent = m; else toast(m); };
+    if (rcBusy) return;
+    const done = (msg, close) => function () { rcBusy = false; if (close) closeSheet(); toast(msg); render(); };
+    const bad = id => function (e) { rcBusy = false; err('⚠ Not saved: ' + (msgOf(e) || 'try again'), id); };
+    if (kind === 'rcsave') {
+      const lines = Array.prototype.map.call(f.querySelectorAll('.rcl'), r => ({ n: r.querySelector('[data-rcn]').value, q: r.querySelector('[data-rcq]').value, u: r.querySelector('[data-rcu]').value }));
+      const type = f.dataset.type, old = f.dataset.old || '';
+      const d = { type: type, name: type === 'other' ? val(f, 'name') : f.dataset.name, lines: lines, price: val(f, 'price'), cost: val(f, 'cost'), pack: val(f, 'pack') };
+      const r = L.rcCheck(bk, d); if (!r.ok) return err(r.error);
+      if (type === 'other' && L.rcKey(r.item.name) !== L.rcKey(old) && bk.items[L.rcKey(r.item.name)]) return err(r.item.name + ' already has a recipe');
+      const newIng = Object.keys(r.units).filter(k => !bk.ing[k]).map(k => ({ n: r.item.lines.find(l => L.rcKey(l.n) === k).n, u: r.units[k], rs: null, pk: null }));
+      rcBusy = true; err('⏳ Saving…');
+      Sync.recipeSaveItem(r.item, old, newIng).then(done(newIng.length ? '✓ Saved. Add the price of ' + newIng.length + ' new ingredient' + (newIng.length > 1 ? 's' : '') + ' in Prices' : '✓ Saved', true), bad());
+      return;
+    }
+    if (kind === 'rcprices') {
+      const ing = Object.assign({}, bk.ing);
+      for (let i = 0; f.elements['f_k' + i]; i++) {
+        const k = f.elements['f_k' + i].value, g = ing[k]; if (!g) continue;
+        const rs = String(val(f, 'rs' + i)).trim(), pk = String(val(f, 'pk' + i)).trim();
+        if ((rs !== '' && !(Number(rs) >= 0)) || (pk !== '' && !(Number(pk) >= 0))) return err('Check the numbers for ' + g.n);
+        ing[k] = Object.assign({}, g, { rs: Number(rs) > 0 ? Number(rs) : null, pk: Number(pk) > 0 ? Number(pk) : null });
+      }
+      rcBusy = true; err('⏳ Saving…');
+      Sync.recipeSaveBook(ing, null).then(done('✓ Prices saved. All costs are updated'), bad());
+      return;
+    }
+    const pack = { '1 Kg': {}, '500 gm': {} };
+    for (const [j, z] of [[0, '1 Kg'], [1, '500 gm']]) for (const k of L.RC_PACK) {
+      const v = String(val(f, 'p' + j + '_' + k)).trim(); if (v === '') continue;
+      if (!(Number(v) >= 0) || !isFinite(Number(v))) return err('Check the packing numbers', 'ferr2');
+      if (Number(v) > 0) pack[z][k] = Number(v);
+    }
+    rcBusy = true; err('⏳ Saving…', 'ferr2');
+    Sync.recipeSaveBook(null, pack).then(done('✓ Packing saved'), bad('ferr2'));
+  }
+  function rcPrices(bk) {
+    const ks = Object.keys(bk.ing).sort((a, b) => bk.ing[a].n.localeCompare(bk.ing[b].n));
+    let h = '<div class="card"><h4>Ingredient prices (' + ks.length + ')</h4>';
+    if (!ks.length) h += '<div class="muted">Ingredients show here after you add a recipe.</div>';
+    else {
+      h += '<p class="muted">Change a price here and every cake’s cost changes by itself.</p><form data-form="rcprices">';
+      ks.forEach((k, i) => {
+        const g = bk.ing[k];
+        h += '<div class="rcp"><input type="hidden" name="f_k' + i + '" value="' + esc(k) + '"><b>' + esc(g.n) + '</b>' + (Number(g.rs) > 0 ? '' : ' <span style="color:#b45309">⚠ price not set</span>') + '<div class="two"><div><label>₹ for 1 ' + esc(g.u) + '</label><input name="f_rs' + i + '" type="number" inputmode="decimal" min="0" step="any" value="' + esc(g.rs || '') + '"></div>' + (g.u === 'pcs' ? '<div></div>' : '<div><label>1 pkt / bottle / tin = ? ' + esc(g.u) + '</label><input name="f_pk' + i + '" type="number" inputmode="decimal" min="0" step="any" value="' + esc(g.pk || '') + '"></div>') + '</div></div>';
+      });
+      h += '<p class="muted">“1 pkt = ? kg” is only needed when the shop buys it in packets or bottles, so the monthly use can count what was bought.</p><div class="err" id="ferr"></div><button class="btn primary">Save prices</button></form>';
+    }
+    h += '</div><div class="card"><h4>Packing cost for each cake</h4><form data-form="rcpack">';
+    ['1 Kg', '500 gm'].forEach((z, j) => {
+      const p = bk.pack[z] || {};
+      h += '<b>' + esc(z === '1 Kg' ? '1 Kg cake' : '½ Kg cake') + '</b><div class="two">' + L.RC_PACK.map(k => '<div><label>' + esc(k) + ' ₹</label><input name="f_p' + j + '_' + k + '" type="number" inputmode="decimal" min="0" step="any" value="' + esc(p[k] || '') + '"></div>').join('') + '</div>';
+    });
+    h += '<div class="err" id="ferr2"></div><button class="btn primary">Save packing</button></form></div>';
+    return h;
+  }
+  function rcMonthView(bk) {
+    if (!rcMon) rcMon = today().slice(0, 8) + '01';
+    const r = L.monthRange(rcMon), m = L.rcMonth(S, bk, L.SHOPS, r.from, r.to);
+    const keys = {}; L.SHOPS.forEach(sh => Object.keys(m[sh].use).concat(Object.keys(m[sh].bought)).forEach(k => { if (m[sh].use[k] > 0) keys[k] = 1; }));
+    const ks = Object.keys(keys).sort((a, b) => (bk.ing[a] ? bk.ing[a].n : a).localeCompare(bk.ing[b] ? bk.ing[b].n : b));
+    let h = '<div class="dates"><button class="nav" data-act="rcmprev" aria-label="Previous month">‹</button><div class="mlabel">' + esc(monthLabel(rcMon)) + '</div><button class="nav" data-act="rcmnext" aria-label="Next month">›</button></div>';
+    h += '<div class="chips rcshops" style="margin:8px 0">' + L.SHOPS.map(sh => '<button class="chip-b ' + (rcShop === sh ? 'on' : '') + '" data-act="rcshop" data-shop="' + esc(sh) + '">' + esc(sh) + '</button>').join('') + '</div>';
+    h += '<div class="note rcshops">Turn the phone sideways to see all three shops side by side.</div>';
+    const head = '<tr><th></th>' + L.SHOPS.map(sh => '<th class="sh' + (rcShop === sh ? ' on' : '') + '">' + esc(sh) + '</th>').join('') + '</tr>';
+    const row = (label, f) => '<tr><th>' + label + '</th>' + L.SHOPS.map(sh => '<td class="sh' + (rcShop === sh ? ' on' : '') + '">' + f(m[sh], sh) + '</td>').join('') + '</tr>';
+    h += '<div class="card" style="overflow-x:auto"><h4>Money (only cakes with a recipe)</h4><table class="rcw"><thead>' + head + '</thead><tbody>';
+    h += row('Cakes counted', o => '<b>' + rcN(o.covered) + '</b> of ' + rcN(o.made));
+    h += row('Sales value', o => rcRs(o.sales));
+    h += row('Ingredients', o => rcRs(o.ingr));
+    h += row('Packing', o => rcRs(o.pack));
+    h += row('Profit', o => { const p = o.sales - o.ingr - o.pack; return '<b style="color:' + (p >= 0 ? '#2E7D4F' : '#C0392B') + '">' + rcRs(p) + '</b>'; });
+    h += row('Margin', o => o.sales > 0 ? '<b>' + rcPct((o.sales - o.ingr - o.pack) / o.sales * 100) + '</b>' : '—');
+    h += '</tbody></table></div>';
+    h += '<div class="card" style="overflow-x:auto"><h4>Ingredient use: from recipes vs bought</h4>';
+    if (!ks.length) h += '<div class="muted">No cake with a recipe was made this month yet.</div>';
+    else {
+      h += '<table class="rcw"><thead>' + head + '</thead><tbody>';
+      ks.forEach(k => {
+        const g = bk.ing[k], u = g ? g.u : '', nm = g ? g.n : k;
+        h += row(esc(nm) + ' <span class="muted">(' + esc(u) + ')</span>', o => {
+          const use = o.use[k] || 0, b = o.bought[k] || 0, x = L.rcExtra(use, b);
+          let c = 'Use <b>' + rcN(use) + '</b>';
+          c += '<br>Bought ' + (b > 0 ? '<b>' + rcN(b) + '</b>' : '—');
+          if (o.noPack[k]) c += '<br><span style="color:#b45309">+ ' + rcN(o.noPack[k]) + ' packs (size not set)</span>';
+          if (x !== null) c += '<br><span class="' + (x > 10 ? 'rcx' : 'rcok') + '">' + (x >= 0 ? '+' : '') + Math.round(x) + '% ' + (x >= 0 ? 'extra' : 'less') + '</span>';
+          return c;
+        });
+      });
+      h += '</tbody></table>';
+    }
+    h += '</div>';
+    const nr = {}; L.SHOPS.forEach(sh => Object.keys(m[sh].noRecipe).forEach(n => { nr[n] = (nr[n] || 0) + m[sh].noRecipe[n]; }));
+    const nrk = Object.keys(nr).sort((a, b) => nr[b] - nr[a]);
+    if (nrk.length) h += '<div class="card"><h4>Made this month, recipe not added (' + nrk.length + ')</h4><div class="muted">These are not in the numbers above.</div>' + nrk.slice(0, 40).map(n => '<div class="tot"><div>' + esc(n) + '</div><b>' + rcN(nr[n]) + '</b></div>').join('') + '</div>';
+    h += '<div class="note">Numbers come from cakes saved as made in the app. If a shop does not save a cake, its use here looks lower. “Bought” counts purchases and weekly-list items marked received, matched by the ingredient name.</div>';
+    return h;
   }
   function moreTab() {
     let h = '';
@@ -4388,6 +4714,7 @@ const Sync = (function () {
     if (me.role === 'bakery') return bakeryHome();
     if (me.role === 'sales' && ['counter', 'online', 'production', 'bakery', 'weekly', 'lists'].indexOf(tab) < 0) tab = 'counter';
     if (tab === 'online' && ['master', 'sales', 'shop'].indexOf(me.role) < 0) tab = 'production';
+    if (tab === 'recipe') { if (me.role === 'master') return rcTab(); tab = 'production'; }
     return tab === 'counter' ? counterTab() : tab === 'online' ? onlineTab() : tab === 'weekly' ? weeklyTab() : tab === 'bakery' ? salesBakery() : tab === 'lists' ? listsTab() : tab === 'closing' ? closingTab() : tab === 'sponge' ? spongeTab() : tab === 'more' ? moreTab() : entriesTab(tab);
   }
 
@@ -4557,6 +4884,17 @@ const Sync = (function () {
       case 'copysql': { const b = $('#sqlBox'); if (b) { try { b.select(); navigator.clipboard.writeText(b.value); toast('Copied'); } catch (e) { toast('Press and hold the text to copy'); } } break; }
       case 'backup': { try { const blob = new Blob([JSON.stringify(S, function (k, v) { return k === 'devices' ? undefined : v; }, 1)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'cake-world-backup-' + today() + '.json'; document.body.appendChild(a); a.click(); a.remove(); toast('Backup downloaded'); } catch (e) { toast('Could not make the backup'); } break; }
       case 'tab': tab = t.dataset.tab; render(); break;
+      case 'rcview': rcView = t.dataset.v; render(); break;
+      case 'rcedit': rcForm(t.dataset.name, t.dataset.type || 'cake'); break;
+      case 'rcother': rcForm('', 'other'); break;
+      case 'rcmore': { const box = document.getElementById('rcLines'); if (box) for (let i = 0; i < 4; i++) box.insertAdjacentHTML('beforeend', rcRowHtml(null, rcBook())); break; }
+      case 'rcshop': rcShop = t.dataset.shop; render(); break;
+      case 'rcmprev': case 'rcmnext': { if (!rcMon) rcMon = today().slice(0, 8) + '01'; rcMon = L.addMonths(rcMon, act === 'rcmprev' ? -1 : 1).slice(0, 8) + '01'; render(); break; }
+      case 'rcdel': {
+        const nm = t.dataset.name; if (rcBusy || !nm || !window.confirm('Delete the recipe of ' + nm + '?')) break;
+        rcBusy = true; Sync.recipeDelete(nm).then(function () { rcBusy = false; closeSheet(); toast('🗑 Recipe deleted'); render(); }).catch(function (e) { rcBusy = false; const b = $('#ferr'); if (b) b.textContent = '⚠ Not deleted: ' + (msgOf(e) || 'try again'); });
+        break;
+      }
       case 'shop': shopSel = t.dataset.shop; render(); break;
       case 'dprev': date = L.addDays(date, -1); render(); break;
       case 'dnext': date = L.addDays(date, 1); render(); break;
@@ -4668,9 +5006,11 @@ const Sync = (function () {
     if (t.id === 'datePick' && /^\d{4}-\d{2}-\d{2}$/.test(t.value)) { date = t.value; render(); }
     else if (t.id === 'cakeSel' || t.id === 'sizeSel') updatePrice();
     else if (t.name === 'f_ptype') togglePtype(t.value);
+    else if (t.dataset && t.dataset.rcn !== undefined) { const g = rcBook().ing[L.rcKey(t.value)], sel = t.parentNode && t.parentNode.querySelector('[data-rcu]'); if (g && sel) sel.value = g.u === 'ltr' ? 'ml' : g.u === 'pcs' ? 'pcs' : 'g'; }
   });
 
   document.addEventListener('input', function (ev) {
+    { const r0 = ev.target; if (r0 && r0.id === 'rcSearch') { rcQ = String(r0.value || '').trim(); const q = rcQ.toLowerCase(); Array.prototype.forEach.call(document.querySelectorAll('.rc-row'), n => { n.style.display = (!q || (n.getAttribute('data-n') || '').indexOf(q) >= 0) ? '' : 'none'; }); return; } }
     { const w0 = ev.target; if (w0 && w0.form && w0.form.dataset && w0.form.dataset.form === 'wsheet') wsSaveDraft(w0.form); }
     { const w = ev.target; if (w && w.id === 'wsSearch') { const q = String(w.value || '').trim().toLowerCase(); try { Array.prototype.forEach.call(document.querySelectorAll('#wsRows .ws-row'), n => { n.style.display = (!q || (n.getAttribute('data-n') || '').indexOf(q) >= 0) ? '' : 'none'; }); } catch (e) { } return; } }
     const t = ev.target; if (!t || !t.dataset) return;
@@ -4696,6 +5036,7 @@ const Sync = (function () {
     if (kind === 'login') { doLogin(val(f, 'pin')); return; }
     if (kind === 'whoami') { const nm = String(val(f, 'name') || '').replace(/\s+/g, ' ').trim(); if (nm.length < 2) { loginErr = 'Type your name'; render(); return; } const ph = String(val(f, 'phone') || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, ''); if (!/^[6-9]\d{9}$/.test(ph)) { loginErr = 'Type your 10-digit mobile number'; render(); return; } try { localStorage.setItem('cw_person', nm.slice(0, 40)); localStorage.setItem('cw_phone', ph); } catch (x) { } loginErr = ''; const u = nameFor; nameFor = null; startSession(u); return; }
     if (kind === 'setup') { doSetup(f); return; }
+    if (kind === 'rcsave' || kind === 'rcprices' || kind === 'rcpack') { rcSubmit(kind, f); return; }
     if (kind === 'devout') { doDevOut(val(f, 'id')); return; }
     if (kind === 'inew') {
       r = L.placeItem(S, me, { shop: val(f, 'shop'), item: val(f, 'item'), qty: val(f, 'qty'), unit: val(f, 'unit'), forDate: val(f, 'date'), note: val(f, 'note') }, today());
