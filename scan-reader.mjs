@@ -256,11 +256,41 @@ function textSkew(t) {
   for (let a = best - 0.75; a <= best + 0.75; a += 0.25) { const v = score(a); if (v > bv) { bv = v; best = a; } }
   return best;
 }
+// ---------- the slip's own look, to know the same piece of paper when it comes back ----------
+// The writing (letter pieces only), cut to where the writing is and shrunk to a 32 x 16 grid of how much ink
+// each cell has. The same slip photographed again gives nearly the same grid; another slip with the same cake,
+// written by hand again, differs in where the strokes fall. Kept as numbers 0-15, one per cell.
+export function slipPrint(t, segs) {
+  if (!segs || !segs.length) return '';
+  // only the main writing: small stray bits (tape, a corner of the next slip) would move the frame
+  const big = Math.max(...segs.map(g => g.n)); segs = segs.filter(g => g.n >= big * 0.2);
+  let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+  for (const g of segs) { if (g.x0 < x0) x0 = g.x0; if (g.y0 < y0) y0 = g.y0; if (g.x1 > x1) x1 = g.x1; if (g.y1 > y1) y1 = g.y1; }
+  const GW = 32, GH = 16, bw = x1 - x0 + 1, bh = y1 - y0 + 1, cell = new Float64Array(GW * GH);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (t.m[y * t.w + x]) cell[Math.min(GH - 1, Math.floor((y - y0) / bh * GH)) * GW + Math.min(GW - 1, Math.floor((x - x0) / bw * GW))]++;
+  let mx = 0; for (const v of cell) if (v > mx) mx = v;
+  let out = ''; for (const v of cell) out += Math.min(15, Math.round(v / (mx || 1) * 15)).toString(16);
+  return out + ':' + Math.round(bw / bh * 100);
+}
+// 1 = the very same picture of writing, 0 = nothing alike. Blurs a little first, so a small shift doesn't count
+export function printLike(a, b) {
+  if (!a || !b) return 0;
+  const [ga, ra] = a.split(':'), [gb, rb] = b.split(':');
+  if (!ga || !gb || ga.length !== gb.length) return 0;
+  const ar = Number(ra) || 0, br = Number(rb) || 0;
+  if (Math.min(ar, br) / Math.max(ar, br, 1) < 0.75) return 0;        // the writing block has another shape
+  const GW = 32, GH = ga.length / GW, A = new Float64Array(ga.length), B = new Float64Array(gb.length);
+  const blur = (s, out) => { for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) { let v = 0, n = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= GW || yy >= GH) continue; const w = dx || dy ? 1 : 2; v += parseInt(s[yy * GW + xx], 16) * w; n += w; } out[y * GW + x] = v / n; } };
+  blur(ga, A); blur(gb, B);
+  let ma = 0, mb = 0; for (let i = 0; i < A.length; i++) { ma += A[i]; mb += B[i]; } ma /= A.length; mb /= B.length;
+  let sab = 0, saa = 0, sbb = 0; for (let i = 0; i < A.length; i++) { const p = A[i] - ma, q = B[i] - mb; sab += p * q; saa += p * p; sbb += q * q; }
+  return saa && sbb ? sab / Math.sqrt(saa * sbb) : 0;
+}
 // photo of a slip or a list sheet -> { img: upright and level, boxes: one per written line, in reading order
 // (left column top to bottom, then the next column) }. Works from the letter pieces themselves, so the
 // table, tape, a hand or the sheet's edges don't make lines
-export function readingLines(img) {
-  const up = uprightSlip(img), a = textSkew(textMask(up.img, 800));
+export function readingLines(img, turn) {
+  const up = turn === undefined ? uprightSlip(img) : { img: turn90(img, turn), turn: ((turn % 4) + 4) % 4 }, a = textSkew(textMask(up.img, 800));
   const lev = Math.abs(a) >= 0.75 ? rotateImg(up.img, a) : up.img;
   const t = textMask(lev, 1600, true), s = small(lev, 1600), sheet = sheetMap(s.g, s.w, s.h), K = 1 / t.k;
   // only pieces well inside the sheet: its torn edge, tape and things lying next to it go
@@ -271,8 +301,12 @@ export function readingLines(img) {
   let cs = t.comps.filter(c => sheet[((c.y0 + c.y1) >> 1) * t.w + ((c.x0 + c.x1) >> 1)] && offIn(c.x0 - mg, c.y0 - mg, c.x1 + mg + 1, c.y1 + mg + 1) === 0);
   if (!cs.length) return { img: lev, boxes: [], turn: up.turn, angle: a };
   const hs = cs.filter(c => c.n > 20).map(c => c.y1 - c.y0 + 1).sort((p, q) => p - q), med = Math.max(6, hs.length ? hs[hs.length >> 1] : 10);
-  // a piece much taller than the letters is a tick, a bracket or a mark: it joins a line but doesn't stretch it
-  const body = cs.filter(c => c.y1 - c.y0 + 1 <= med * 3 && c.n > 6).sort((p, q) => (p.y0 + p.y1) - (q.y0 + q.y1));
+  // a tall thin stroke (a tick, a bracket) or a long flat one (a rule, a line under a heading) is a mark,
+  // not letters: it may join a line but doesn't stretch it
+  const sws = cs.filter(c => c.n > 20).map(c => c.n / (c.x1 - c.x0 + c.y1 - c.y0 + 2)).sort((p, q) => p - q), sw = Math.max(1, sws.length ? sws[sws.length >> 1] : 2);
+  const isMark = c => { const bw = c.x1 - c.x0 + 1, bh = c.y1 - c.y0 + 1; return (bh > med * 2.2 && c.n < (bw + bh) * sw * 1.4) || bh > med * 3.5 || (bw > med * 6 && bh < med * 0.9 && c.n < bw * sw * 2.5); };
+  cs.forEach(c => { c.mark = isMark(c); });
+  const body = cs.filter(c => !c.mark && c.n > 6).sort((p, q) => (p.y0 + p.y1) - (q.y0 + q.y1));
   const lines = [];
   for (const c of body) {
     const cy = (c.y0 + c.y1) / 2;
@@ -283,7 +317,7 @@ export function readingLines(img) {
     if (hit) { hit.p.push(c); hit.y0 = Math.min(hit.y0, c.y0); hit.y1 = Math.max(hit.y1, c.y1); const k = hit.p.length; hit.cy += (cy - hit.cy) * (c.n / (hit.ink += c.n)); hit.hh += (ch - hit.hh) / k; }
     else lines.push({ y0: c.y0, y1: c.y1, cy, hh: ch, ink: c.n, p: [c] });
   }
-  for (const c of cs) if (!body.includes(c) && c.y1 - c.y0 + 1 > med * 3) {
+  for (const c of cs) if (c.mark) {
     let bestL = null, bo = 0; for (const L of lines) { const o = Math.min(L.y1, c.y1) - Math.max(L.y0, c.y0); if (o > bo) { bo = o; bestL = L; } }
     if (bestL) bestL.p.push(c);
   }
@@ -292,17 +326,21 @@ export function readingLines(img) {
     again = false; lines.sort((p, q) => p.cy - q.cy);
     for (let i = 0; i < lines.length && !again; i++) for (let j = i + 1; j < lines.length && !again; j++) {
       const A = lines[i], B = lines[j], o = Math.min(A.cy + A.hh / 2, B.cy + B.hh / 2) - Math.max(A.cy - A.hh / 2, B.cy - B.hh / 2);
-      if (o >= Math.min(A.hh, B.hh) * 0.5) { A.p.push(...B.p); A.y0 = Math.min(A.y0, B.y0); A.y1 = Math.max(A.y1, B.y1); A.cy = (A.cy * A.ink + B.cy * B.ink) / (A.ink + B.ink); A.hh = Math.max(A.hh, B.hh); A.ink += B.ink; lines.splice(j, 1); again = true; }
+      const xr = L => { let a = Infinity, b = -Infinity; for (const c of L.p) if (!c.mark) { if (c.x0 < a) a = c.x0; if (c.x1 > b) b = c.x1; } return [a, b]; };
+      const [ax0, ax1] = xr(A), [bx0, bx1] = xr(B), gap = Math.max(ax0, bx0) - Math.min(ax1, bx1);
+      const ro = Math.min(A.y1, B.y1) - Math.max(A.y0, B.y0), rh = Math.min(A.y1 - A.y0, B.y1 - B.y0) + 1;
+      // same row and close side by side (columns stay apart)
+      if ((o >= Math.min(A.hh, B.hh) * 0.5 && gap < med * 3) || (ro >= rh * 0.45 && gap < med * 1.5)) { A.p.push(...B.p); A.y0 = Math.min(A.y0, B.y0); A.y1 = Math.max(A.y1, B.y1); A.cy = (A.cy * A.ink + B.cy * B.ink) / (A.ink + B.ink); A.hh = Math.max(A.hh, B.hh); A.ink += B.ink; lines.splice(j, 1); again = true; }
     }
   }
   // split a line where there is a wide empty gap: two columns side by side
   const segs = [];
   for (const L of lines) {
-    const p = L.p.filter(c => c.y1 - c.y0 + 1 <= med * 3).sort((q, r) => q.x0 - r.x0); let cur = null;
+    const p = L.p.filter(c => !c.mark).sort((q, r) => q.x0 - r.x0); let cur = null;
     for (const c of p) {
       if (cur && c.x0 - cur.x1 > Math.max(med * 3, (L.y1 - L.y0 + 1) * 2.5)) { segs.push(cur); cur = null; }
       if (!cur) cur = { x0: c.x0, x1: c.x1, y0: c.y0, y1: c.y1, n: 0, k: 0 };
-      cur.x0 = Math.min(cur.x0, c.x0); cur.x1 = Math.max(cur.x1, c.x1); if (c.y1 - c.y0 + 1 <= med * 3) { cur.y0 = Math.min(cur.y0, c.y0); cur.y1 = Math.max(cur.y1, c.y1); } cur.n += c.n; cur.k++;
+      cur.x0 = Math.min(cur.x0, c.x0); cur.x1 = Math.max(cur.x1, c.x1); { cur.y0 = Math.min(cur.y0, c.y0); cur.y1 = Math.max(cur.y1, c.y1); } cur.n += c.n; cur.k++;
     }
     if (cur) segs.push(cur);
   }
@@ -312,13 +350,13 @@ export function readingLines(img) {
   good.sort((p, q) => p.x0 - q.x0); const cols = [];
   for (const g of good) { let c = cols.find(c => Math.abs(c.x - g.x0) < W * 0.12 || (g.x0 < c.r && g.x0 >= c.x)); if (!c) { c = { x: g.x0, r: g.x1, s: [] }; cols.push(c); } c.s.push(g); c.r = Math.max(c.r, g.x1); }
   void colOf;
-  const order = []; cols.sort((p, q) => p.x - q.x).forEach(c => c.s.sort((p, q) => p.y0 - q.y0).forEach(g => order.push(g)));
+  const order = []; cols.sort((p, q) => p.x - q.x).forEach((c, ci) => c.s.sort((p, q) => p.y0 - q.y0).forEach(g => { g.col = ci; order.push(g); }));
   const boxes = order.slice(0, MAX_LINES * 3).map(g => {
     const ph = Math.round((g.y1 - g.y0 + 1) * 0.3);
     const x = Math.max(0, Math.floor((g.x0 - ph) * K)), y = Math.max(0, Math.floor((g.y0 - ph) * K));
-    return { x, y, w: Math.min(lev.width, Math.ceil((g.x1 + ph) * K)) - x, h: Math.min(lev.height, Math.ceil((g.y1 + ph) * K)) - y };
+    return { x, y, w: Math.min(lev.width, Math.ceil((g.x1 + ph) * K)) - x, h: Math.min(lev.height, Math.ceil((g.y1 + ph) * K)) - y, col: g.col };
   });
-  return { img: lev, boxes, turn: up.turn, angle: a };
+  return { img: lev, boxes, turn: up.turn, angle: a, print: slipPrint(t, order) };
 }
 // whole photo -> the slip, levelled. crop=false keeps the whole picture (only levels it)
 export function prepSlip(img, crop) {
@@ -474,6 +512,74 @@ export function toLines(texts, L) {
   return out;
 }
 
+// ---------- 3b. a whole slip or counter list -> cakes only ----------
+// time and date are not read (the user's rule): "5 pm", "(6:30 pm)", "17/12", "30/11/26" are dropped.
+// A small slip has the name on one line and its weight on the next: they are joined into one cake.
+// A counter list has size headings (1 kg, ½ kg, Cup cake, Pastries): every cake under a heading takes that
+// size; lines with no heading above them are not counted.
+const TIME = /\(?\s*\b\d{1,2}(\s*[:.;]\s*\d{2})?\s*[.:]?\s*(a\.?\s?m|p\.?\s?m)\b\.?\s*\)?/gi;
+const DATE = /\b\d{1,2}\s*[\/.\-]\s*\d{1,2}\s*[\/.\-]\s*\d{2,4}\b/g;
+const SIZE_HEAD = [
+  [/^\(?\s*(1\s*\/\s*2|½|y2|v2|half)\s*-?\s*(kg|k\.?g|kilo)?\s*\)?$/i, '500 gm', 'cake'],
+  [/^\(?\s*(1|one|l|i)\s*-?\s*(kg|k\.?g|kilo)\s*\)?$/i, '1 kg', 'cake'],
+  [/^\(?\s*(2|two)\s*-?\s*(kg|k\.?g|kilo)\s*\)?$/i, '2 kg', 'cake'],
+  [/^\(?\s*(3|three)\s*-?\s*(kg|k\.?g|kilo)\s*\)?$/i, '3 kg', 'cake'],
+  [/^\(?\s*cup\s*-?\s*cakes?\s*\)?$/i, 'cup cake', 'cupcake'],
+  [/^\(?\s*pastr(y|ies|is|ys)\s*\)?$/i, 'pastry', 'pastry']
+];
+function headOf(t) { for (const h of SIZE_HEAD) if (h[0].test(t)) return { size: h[1], kind: h[2] }; return null; }
+function dropTimeDate(t) {
+  return String(t || '').replace(DATE, ' ').replace(TIME, ' ').replace(/\(\s*(counter\s*list|list)\s*\)/gi, ' ').replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' ').trim();
+}
+const WEIGHTISH = /^[\s(]*(\d+(\s*\/\s*\d+)?|½|y2|v2|half|l|i)?\s*(kg|k\.?g|kilo|gm|g|gms|grams?)?\s*(model)?\s*[)\s]*([x×*]?\s*\d{1,2})?[\s)]*$/i;
+function item(L, text, sure0) {
+  const out = [];
+  (L.parseTyped(text, 'production') || []).forEach(c => {
+    if (!c || (!c.cake && !(c.name || '').trim())) return;
+    const menu = !!c.cake && (!c.other || /cup\s*cake|pastr/i.test(c.cake));
+    out.push({ name: c.cake || c.name, kind: KIND_OF(c), kg: c.weight || 0, qty: c.qty || 1, model: !!c.model, crossed: false, time: '', sure: menu && c.state === 'ok' ? (sure0 || 0.9) : 0.5, raw: text.slice(0, 60) });
+  });
+  return out;
+}
+export function readCakes(texts, L, boxes) {
+  const rows = texts.map((raw, i) => ({ t: dropTimeDate(cleanText(raw)), col: boxes && boxes[i] ? boxes[i].col || 0 : 0 })).filter(r => r.t);
+  // a list sheet, not a slip whose second line is just "1 kg": two size headings, or one heading with
+  // several "name - count" lines
+  const heads = rows.filter(r => headOf(r.t)).length, counted = rows.filter(r => !headOf(r.t) && /[a-z]{3}.*?[\s\-–—=.:]\d{1,2}\s*[\s\-–—.✓✔×xX]*$/i.test(r.t)).length;
+  const list = heads >= 2 || (heads === 1 && counted >= 3);
+  const lines = [], noSize = [];
+  if (list) {
+    let cur = null, col = -1;
+    rows.forEach(r => {
+      if (r.col !== col) { col = r.col; cur = null; }            // a new column starts with no size until its heading
+      const h = headOf(r.t); if (h) { cur = h; return; }
+      const name = r.t.replace(/^[\s\-–—.,:;*•✓✔×xX]+|[\s\-–—.,:;*•✓✔×X]+$/g, '');
+      if ((name.match(/[a-z]/gi) || []).length < 3 || (HEAD.test(name) && !/\d/.test(name))) return;
+      if (!cur) { noSize.push(name); return; }
+      const m = name.match(/^(.*?)[\s\-–—=.:]*([0-9]{1,2})\s*[\s\-–—.✓✔×xX]*$/), nm = m ? m[1] : name, q = m ? m[2] : '1';
+      if ((nm.match(/[a-z]/gi) || []).length < 3 || q === '0' || q === '00') return;   // "- 0": none needed
+      const text = cur.kind === 'cake' ? nm + ' ' + cur.size + ' ' + q : nm + ' ' + cur.size + ' ' + q;
+      item(L, text).forEach(x => lines.push(x));
+    });
+  } else {
+    // small slip: a line with letters starts a cake, a line with only a weight / "model" / a number joins it
+    let pend = '', lead = '';
+    const flush = () => { if (pend) item(L, (pend + ' ' + lead).trim()).forEach(x => lines.push(x)); pend = ''; lead = ''; };
+    rows.forEach(r => {
+      const t = r.t.replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim(); if (!t) return;
+      if (HEAD.test(t) && !/\d\s*(kg|gm|g)\b|\b(half|1\/2)\b/i.test(t)) return;
+      if (WEIGHTISH.test(t) || /^model\b/i.test(t)) { if (pend) pend += ' ' + t; else lead += ' ' + t; return; }
+      if ((t.match(/[a-z]/gi) || []).length < 3) return;
+      const one = L.parseTyped(t, 'production') || [];
+      // a whole cake on one line ("Black forest 1 kg") stands alone; a bare name waits for its weight
+      if (pend) flush(); pend = t;
+      if (one.length && one.every(c => c.cake && c.weight > 0)) flush();
+    });
+    flush();
+  }
+  return { lines, noSize, list };
+}
+
 // ---------- the model runs in a helper (scan-worker.mjs), downloaded once, then kept on the phone ----------
 export function onProgress(cb) { progressCb = cb; }
 let worker = null, nextId = 1;
@@ -512,15 +618,24 @@ function loadImg(b64, mime) {
 // start downloading / loading the reader now, so the first slip is read without waiting
 export function warm() { return readCrops([]).catch(() => { }); }
 
-// b64 photo -> { lines: [...] } in the same shape the old reading service gave
+// b64 photo -> { lines: cakes found, noSize: list lines with no size heading, print: the slip's look }
 export async function readSlip(b64, L, mime) {
   const im = await loadImg(b64, mime);
   const k = Math.min(1, 1600 / Math.max(im.width, im.height)), c = document.createElement('canvas');
   c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
   const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, c.width, c.height);
-  const sl = slipLines(x.getImageData(0, 0, c.width, c.height)), slip = sl.img, boxes = sl.boxes;
-  if (!boxes.length) return { lines: [], texts: [] };
-  const crops = boxes.map(b => { const d = cleanCrop(cropImg(slip, b)); return { data: d.data.buffer, width: d.width, height: d.height }; });
-  const texts = await readCrops(crops);
-  return { lines: toLines(texts, L), texts: texts };
+  const photo = x.getImageData(0, 0, c.width, c.height);
+  const once = async rl => {
+    if (!rl.boxes.length) return { lines: [], noSize: [], texts: [] };
+    const crops = rl.boxes.map(b => { const d = cleanCrop(cropImg(rl.img, b)); return { data: d.data.buffer, width: d.width, height: d.height }; });
+    const texts = await readCrops(crops), r = readCakes(texts, L, rl.boxes);
+    return { lines: r.lines, noSize: r.noSize, texts: texts };
+  };
+  let rl = readingLines(photo), r = await once(rl);
+  // nothing from the menu: the slip may be upside down - read it the other way round once
+  if (rl.boxes.length && !r.lines.some(l => l.sure >= 0.6)) {
+    const rl2 = readingLines(photo, rl.turn + 2), r2 = await once(rl2);
+    if (r2.lines.filter(l => l.sure >= 0.6).length > r.lines.filter(l => l.sure >= 0.6).length) { rl = rl2; r = r2; }
+  }
+  return { lines: r.lines, noSize: r.noSize, texts: r.texts, print: rl.print };
 }

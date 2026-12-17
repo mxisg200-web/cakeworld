@@ -2101,10 +2101,12 @@ const Sync = (function () {
   }
   async function scanList(file, menu) { return scanListB64(await scanPhoto(file), menu); }
   // Reads the slip on this phone with our own free reader (scan-reader.mjs): no Google, no paid service.
-  let scanReader = null;
+  let scanReader = null, scanMod = null;
+  // how alike two slips look (1 = the same piece of paper again)
+  function scanSame(a, b) { try { return scanMod ? scanMod.printLike(a, b) : 0; } catch (e) { return 0; } }
   async function scanListB64(b64, menu) {
     if (!scanReader) scanReader = import('./scan-reader.mjs').catch(function (e) { scanReader = null; throw new Error('Could not load the slip reader. Check the internet once and try again.'); });
-    const r = await scanReader;
+    const r = await scanReader; scanMod = r;
     let shown = false;
     r.onProgress(function (p) {
       const el = document.getElementById('liveHint') || document.getElementById('scanMsg');
@@ -2220,7 +2222,7 @@ const Sync = (function () {
     const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
     if (sub && sb) await sb.from('push_subs').delete().eq('endpoint', sub.endpoint);
   }
-  return { init, signIn, signOut, deviceBeat, deviceDrop, revokeDevice, removeDevice, deviceId: devId, session: loadMe, loadAll, refresh, push, subscribe, erpLoad, erpSave, scanList, scanListB64, scanFrame, scanWarm, erpDelete, boardLoad, boardPeople, boardLogins, boardPersonAdd, boardClaim, boardPersonSet, boardPersonDelete, boardSend, boardUrl, boardDelete, boardSubscribe, boardUnsubscribe, chatLoad, chatSend, chatUrl, chatDelete, chatSubscribe, chatUnsubscribe, pushSave, pushDrop, unsubscribe, setup, staffSql, SLOTS, hooks, pendingCount: () => pending, isDirty: () => dirty, clearDirty: () => { dirty = false; }, state: () => S, _map: { recRow, fromRec, bakRow, fromBak, reqRow, fromReq, rowsOf, stable } };
+  return { init, signIn, signOut, deviceBeat, deviceDrop, revokeDevice, removeDevice, deviceId: devId, session: loadMe, loadAll, refresh, push, subscribe, erpLoad, erpSave, scanList, scanListB64, scanFrame, scanWarm, scanSame, erpDelete, boardLoad, boardPeople, boardLogins, boardPersonAdd, boardClaim, boardPersonSet, boardPersonDelete, boardSend, boardUrl, boardDelete, boardSubscribe, boardUnsubscribe, chatLoad, chatSend, chatUrl, chatDelete, chatSubscribe, chatUnsubscribe, pushSave, pushDrop, unsubscribe, setup, staffSql, SLOTS, hooks, pendingCount: () => pending, isDirty: () => dirty, clearDirty: () => { dirty = false; }, state: () => S, _map: { recRow, fromRec, bakRow, fromBak, reqRow, fromReq, rowsOf, stable } };
 })();
 </script>
 
@@ -3695,31 +3697,42 @@ const Sync = (function () {
     return '<div class="tpl bd">❌ “' + esc(x.raw) + '” — ' + esc(x.msg) + '</div>';
   }
   // ---------- scan a written list ----------
-  let scanBusy = false, scanPend = {}, scanDupList = [];
+  let scanBusy = false, scanPend = {}, scanDupList = [], scanPrints = [];
+  // slips already scanned today at this shop: their look (print) and the cakes read from them.
+  // Two different slips with the same cake both count: the handwriting is never exactly the same.
   function scanStore(shop) {
-    let o = {}; try { o = JSON.parse(bGet('cw_scanned_' + shop) || '{}') || {}; } catch (e) { o = {}; }
-    const lim = L.addDays(today(), -3); Object.keys(o).forEach(k => { if (o[k] < lim) delete o[k]; }); return o;
+    let o = []; try { o = JSON.parse(bGet('cw_prints_' + shop) || '[]') || []; } catch (e) { o = []; }
+    return Array.isArray(o) ? o.filter(x => x && x.d === today() && x.p) : [];
   }
   function scanCommit(shop) {
-    const o = scanStore(shop), ta = $('#tpText'), txt = ta ? String(ta.value || '') : null;
-    Object.keys(scanPend).forEach(k => { if (txt === null || txt.indexOf(scanPend[k].text) >= 0) o[k] = today(); });
-    bSet('cw_scanned_' + shop, JSON.stringify(o)); scanPend = {};
+    const o = scanStore(shop).concat(scanPrints.filter(x => !x.gone).map(x => ({ p: x.p, k: x.k, d: today() }))).slice(-400);
+    bSet('cw_prints_' + shop, JSON.stringify(o)); scanPend = {}; scanPrints = [];
+  }
+  function slipKey(lines) { return lines.map(x => L.scanKey(x)).sort().join(';'); }
+  function slipSeen(shop, print, k) {
+    if (!print) return false;
+    return scanStore(shop).concat(scanPrints.filter(x => !x.gone)).some(o => o.k === k && Sync.scanSame(o.p, print) >= 0.9);
   }
   function scanLabel(x) { return x.name + (x.kg ? ' ' + (x.kg === 0.5 ? '½ kg' : x.kg + ' kg') : '') + ' × ' + x.qty + (x.time ? ' · ' + x.time : ''); }
   function scanBar() {
     return '<div style="margin:8px 0"><input type="file" id="scanCam" accept="image/*" capture="environment" style="display:none"><input type="file" id="scanGal" accept="image/*" multiple style="display:none"><div style="display:flex;gap:8px"><button type="button" class="btn primary" data-act="liveopen">🎥 Live scan</button><button type="button" class="btn" data-act="scancam">📷 Photo</button><button type="button" class="btn" data-act="scangal">🖼 Photos</button></div><div id="scanMsg" class="muted" style="margin-top:6px"></div></div>';
   }
   // one photo answer -> lines added to the box (shared by photo scan and live scan)
-  function scanIngest(resp, ta, known) {
-    const out = { added: [], dups: [], unsure: [] };
-    L.scanLines(resp).forEach(x => {
-      const key = L.scanKey(x), text = L.scanText(x), here = scanPend[key] && String(ta.value || '').indexOf(scanPend[key].text) >= 0;
-      if (known[key] || here) { out.dups.push({ key: key, text: text, label: scanLabel(x) }); return; }
-      scanAppend(ta, text); scanPend[key] = { text: text }; out.added.push(x);
-      if (x.sure < 0.6 || (x.kind === 'cake' && !(x.kg > 0))) out.unsure.push(x);
-    });
+  function scanIngest(resp, ta, shop) {
+    const out = { added: [], dups: [], unsure: [], noSize: (resp && Array.isArray(resp.noSize) ? resp.noSize : []).map(String).slice(0, 30), pr: null };
+    const ls = L.scanLines(resp), print = resp && resp.print ? String(resp.print) : '', k = slipKey(ls);
+    if (ls.length && slipSeen(shop, print, k)) { out.dups.push(slipDup(ls, print, k)); return out; }
+    ls.forEach(x => scanAddLine(ta, x, out));
+    if (ls.length && print) { out.pr = { p: print, k: k }; scanPrints.push(out.pr); }
     return out;
   }
+  function scanAddLine(ta, x, out) {
+    const key = L.scanKey(x), text = L.scanText(x);
+    scanAppend(ta, text); scanPend[key] = { text: text }; if (out) { out.added.push(x); if (x.sure < 0.6 || (x.kind === 'cake' && !(x.kg > 0))) out.unsure.push(x); }
+  }
+  function slipDup(ls, print, k) { return { lines: ls, p: print, k: k, label: ls.map(scanLabel).join(' · ') }; }
+  // "it is another slip": add it after all
+  function slipForce(d, ta) { d.lines.forEach(x => scanAddLine(ta, x, null)); if (d.p) scanPrints.push({ p: d.p, k: d.k }); }
   // ---------- live camera ----------
   let live = null;
   function liveHtml() {
@@ -3797,14 +3810,16 @@ const Sync = (function () {
     const s = live; if (!s || s.busy || !s.q.length) return; s.busy = true; const job = s.q.shift(); liveUpdate();
     try {
       const ta = $('#tpText'); if (!ta) throw new Error('The sheet was closed');
-      const resp = await Sync.scanListB64(job.b64, s.menu), r = scanIngest(resp, ta, scanStore(s.shop));
+      const resp = await Sync.scanListB64(job.b64, s.menu), r = scanIngest(resp, ta, s.shop);
       let h = '', toast = '', bg = '#15803d';
+      job.it.pr = r.pr;
       r.added.forEach(x => { s.undo.push({ text: L.scanText(x), key: L.scanKey(x), it: job.it }); h += '<div>✅ ' + esc(scanLabel(x)) + ' <button type="button" class="link" data-act="liveundo" data-i="' + (s.undo.length - 1) + '">✖ remove</button></div>'; });
       s.added += r.added.length;
       if (r.added.length) { toast = '✅ Added: ' + r.added.map(x => esc(scanLabel(x))).join(' · '); liveFlash(true); }
       if (r.unsure.length) { h += '<div style="color:#b45309">⚠ Not sure: ' + r.unsure.map(x => esc(scanLabel(x))).join(' · ') + ' — check it below</div>'; toast = '⚠ Please check: ' + r.unsure.map(x => esc(scanLabel(x))).join(' · '); bg = '#b45309'; }
-      r.dups.forEach(dd => { s.dups.push(dd); h += '<div>↺ Same as before: ' + esc(dd.label) + ' <button type="button" class="link" data-act="livedup" data-i="' + (s.dups.length - 1) + '">It is another slip → add</button></div>'; });
-      if (!toast && r.dups.length) { toast = '↺ Same slip as before, not added again: ' + r.dups.map(d => esc(d.label)).join(' · '); bg = '#475569'; }
+      if (r.noSize.length) { h += '<div style="color:#b45309">⚠ Size not written above these, not counted (वज़न नहीं लिखा): ' + r.noSize.map(esc).join(' · ') + '</div>'; if (!toast) { toast = '⚠ Size not written, not counted'; bg = '#b45309'; } }
+      r.dups.forEach(dd => { s.dups.push(dd); h += '<div>↺ ये पर्ची पहले स्कैन हो चुकी है · Already scanned: ' + esc(dd.label) + ' <button type="button" class="link" data-act="livedup" data-i="' + (s.dups.length - 1) + '">It is another slip → add</button></div>'; });
+      if (r.dups.length) { toast = '↺ ये पर्ची पहले स्कैन हो चुकी है · Already scanned'; bg = '#475569'; }
       if (!h) { h = '<span style="color:#b45309">Nothing found. Hold the slip closer, in good light.</span>'; toast = '🔍 Nothing found. Hold the slip closer'; bg = '#b45309'; }
       job.it.html = h; liveToast(toast, bg); tpRender();
     } catch (e) {
@@ -3823,33 +3838,30 @@ const Sync = (function () {
     if (live === s) { s.busy = false; liveUpdate(); liveNext(); }
   }
   function scanAppend(ta, text) { const cur = String(ta.value || ''); ta.value = (cur && !/\n$/.test(cur) ? cur + '\n' : cur) + text; }
-  function scanShow(added, unsure, errs, listDate, formDate) {
+  function scanShow(added, unsure, errs, listDate, formDate, noSize) {
     const box = $('#scanMsg'); if (!box) return; let h = '';
     if (added) h += '<div>✅ ' + added + (added === 1 ? ' line' : ' lines') + ' added below. Check them, then press Save.</div>';
     else if (!errs.length && !scanDupList.length) h += '<div>No cake lines were found in the photo. Try again, closer and in good light.</div>';
     if (unsure.length) h += '<div style="color:#b45309">⚠ Not sure about: ' + unsure.map(x => esc(scanLabel(x))).join(' · ') + '. Please check these lines.</div>';
-    if (scanDupList.length) h += '<div>↺ Skipped, already scanned before: ' + scanDupList.map((d, i) => esc(d.label) + ' <button type="button" class="link" data-act="scanforce" data-i="' + i + '">add anyway</button>').join(' · ') + '</div>';
+    if (noSize && noSize.length) h += '<div style="color:#b45309">⚠ Size not written above these, not counted (वज़न नहीं लिखा): ' + noSize.map(esc).join(' · ') + '</div>';
+    if (scanDupList.length) h += '<div>↺ ये पर्ची पहले स्कैन हो चुकी है · Already scanned, not added: ' + scanDupList.map((d, i) => esc(d.label) + ' <button type="button" class="link" data-act="scanforce" data-i="' + i + '">It is another slip → add</button>').join(' · ') + '</div>';
     if (listDate && formDate && listDate !== formDate) h += '<div style="color:#b45309">The list is dated ' + esc(fmtDate(listDate)) + '. It will be saved for ' + esc(fmtDate(formDate)) + '.</div>';
     errs.forEach(e => { h += '<div style="color:#b91c1c">❌ ' + esc(e) + '</div>'; });
     box.innerHTML = h;
   }
   async function scanRun(files) {
     const ta = $('#tpText'); if (!ta || scanBusy || !files.length) return;
-    const shop = (ta.form && val(ta.form, 'shop')) || (me && me.shop) || '', formDate = ta.form ? val(ta.form, 'date') : '', known = scanStore(shop), menu = Object.keys(L.PRICES);
-    const unsure = [], errs = []; let added = 0, listDate = ''; scanDupList = []; scanBusy = true;
+    const shop = (ta.form && val(ta.form, 'shop')) || (me && me.shop) || '', formDate = ta.form ? val(ta.form, 'date') : '', menu = Object.keys(L.PRICES);
+    const unsure = [], errs = [], noSize = []; let added = 0, listDate = ''; scanDupList = []; scanBusy = true;
     for (let i = 0; i < files.length; i++) {
       const box = $('#scanMsg'); if (box) box.innerHTML = '⏳ Reading photo ' + (i + 1) + ' of ' + files.length + '…';
       try {
         const resp = await Sync.scanList(files[i], menu); if (resp && resp.date && !listDate) listDate = resp.date;
-        L.scanLines(resp).forEach(x => {
-          const key = L.scanKey(x), text = L.scanText(x), here = scanPend[key] && String(ta.value || '').indexOf(scanPend[key].text) >= 0;
-          if (known[key] || here) { scanDupList.push({ key: key, text: text, label: scanLabel(x) }); return; }
-          scanAppend(ta, text); scanPend[key] = { text: text }; added++;
-          if (x.sure < 0.6 || (x.kind === 'cake' && !(x.kg > 0))) unsure.push(x);
-        });
+        const r = scanIngest(resp, ta, shop);
+        added += r.added.length; r.unsure.forEach(x => unsure.push(x)); r.dups.forEach(d => scanDupList.push(d)); r.noSize.forEach(n => noSize.push(n));
       } catch (e) { errs.push(msgOf(e)); }
     }
-    scanBusy = false; tpRender(); scanShow(added, unsure, errs, listDate, formDate);
+    scanBusy = false; tpRender(); scanShow(added, unsure, errs, listDate, formDate, noSize);
   }
   document.addEventListener('change', function (ev) {
     const t = ev.target; if (!t || (t.id !== 'scanCam' && t.id !== 'scanGal')) return;
@@ -3884,7 +3896,7 @@ const Sync = (function () {
     tpRender();
   }
   function typedSheet(kind) {
-    tpKind = kind === 'plan' ? 'plan' : kind === 'sponge' ? 'sponge' : 'production'; tpPicks = {}; tpLast = []; scanPend = {}; scanDupList = [];
+    tpKind = kind === 'plan' ? 'plan' : kind === 'sponge' ? 'sponge' : 'production'; tpPicks = {}; tpLast = []; scanPend = {}; scanDupList = []; scanPrints = [];
     const isP = tpKind === 'production';
     if (tpKind === 'sponge') return spongeTypedSheet();
     let dateField;
@@ -4297,13 +4309,13 @@ const Sync = (function () {
       case 'liveopen': liveOpen(); break;
       case 'liveclose': liveClose(); break;
       case 'livesnap': if (live) { live.shot = live.prev; liveCapture(); } break;
-      case 'liveundo': { const u = live && live.undo[Number(t.dataset.i)], ta3 = $('#tpText'); if (u && ta3 && !u.gone) { const arr = String(ta3.value || '').split('\n'), k = arr.indexOf(u.text); if (k >= 0) { arr.splice(k, 1); ta3.value = arr.join('\n'); } delete scanPend[u.key]; u.gone = true; live.added = Math.max(0, live.added - 1); u.it.html = u.it.html.replace(new RegExp('<button[^>]*data-act="liveundo" data-i="' + t.dataset.i + '"[^>]*>[^<]*</button>'), '<b>removed</b>'); tpRender(); liveUpdate(); } break; }
+      case 'liveundo': { const u = live && live.undo[Number(t.dataset.i)], ta3 = $('#tpText'); if (u && ta3 && !u.gone) { const arr = String(ta3.value || '').split('\n'), k = arr.indexOf(u.text); if (k >= 0) { arr.splice(k, 1); ta3.value = arr.join('\n'); } delete scanPend[u.key]; u.gone = true; live.added = Math.max(0, live.added - 1); if (u.it && u.it.pr && !live.undo.some(z => z.it === u.it && !z.gone)) u.it.pr.gone = true; u.it.html = u.it.html.replace(new RegExp('<button[^>]*data-act="liveundo" data-i="' + t.dataset.i + '"[^>]*>[^<]*</button>'), '<b>removed</b>'); tpRender(); liveUpdate(); } break; }
       case 'liveretry': { const jb = live && live.failed[Number(t.dataset.i)]; if (jb) { jb.tries = 0; jb.it.html = '⏳ Reading…'; live.q.push(jb); liveUpdate(); liveNext(); } break; }
-      case 'livedup': { const dd = live && live.dups[Number(t.dataset.i)], ta2 = $('#tpText'); if (dd && ta2) { scanAppend(ta2, dd.text); scanPend[dd.key] = { text: dd.text }; live.added++; t.outerHTML = '<b>added ✅</b>'; tpRender(); liveUpdate(); } break; }
+      case 'livedup': { const dd = live && live.dups[Number(t.dataset.i)], ta2 = $('#tpText'); if (dd && ta2 && !dd.done) { dd.done = true; slipForce(dd, ta2); live.added += dd.lines.length; t.outerHTML = '<b>added ✅</b>'; tpRender(); liveUpdate(); } break; }
       case 'scanstart': typedSheet('production'); { const fi = document.getElementById('scanCam'); if (fi && fi.click) fi.click(); } break;
       case 'scancam': { const fi = document.getElementById('scanCam'); if (fi && fi.click && !scanBusy) fi.click(); break; }
       case 'scangal': { const fi = document.getElementById('scanGal'); if (fi && fi.click && !scanBusy) fi.click(); break; }
-      case 'scanforce': { const d = scanDupList[Number(t.dataset.i)], ta = $('#tpText'); if (d && ta) { scanAppend(ta, d.text); scanPend[d.key] = { text: d.text }; scanDupList[Number(t.dataset.i)] = null; tpRender(); try { t.parentNode.removeChild(t); } catch (e) { } toast('Added: ' + d.label); } break; }
+      case 'scanforce': { const d = scanDupList[Number(t.dataset.i)], ta = $('#tpText'); if (d && ta) { slipForce(d, ta); scanDupList[Number(t.dataset.i)] = null; tpRender(); try { t.parentNode.removeChild(t); } catch (e) { } toast('Added: ' + d.label); } break; }
       case 'typednew': typedSheet(kind); break;
       case 'tpick': tpPick(t.dataset.i, t.dataset.c); break;
       case 'mskip': if (pendingProd) saveTypedProd(pendingProd, e2 => toast(e2)); break;
