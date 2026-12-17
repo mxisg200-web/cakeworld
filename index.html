@@ -536,6 +536,16 @@ const Logic = (function () {
     s.production.filter(e => e.oid && m.has(e.oid)).forEach(e => { const o = m.get(e.oid); o.made = (o.made || 0) + 1; if (e.at > o.readyAt) { o.readyAt = e.at; o.readyBy = e.by; } });
     return Array.from(m.values()).map(o => Object.assign(o, { ready: (o.made || 0) >= o.lines.length, mins: o.readyAt && (o.made || 0) >= o.lines.length ? Math.max(0, Math.round((o.readyAt - o.at) / 60000)) : null })).sort((a, b) => b.at - a.at);
   }
+  // Online orders are kept one month: from the same date last month (e.g. on 1 March, back to 1 February)
+  function onlineCutoff(today) { const p = today.split('-').map(Number); let y = p[0], m = p[1] - 1; if (m < 1) { m = 12; y--; } const last = new Date(y, m, 0).getDate(); return y + '-' + pad(m) + '-' + pad(Math.min(p[2], last)); }
+  // Master only: delete online order lines older than one month (the cakes made stay in Production)
+  function pruneOnline(s, u, today) {
+    if (!u || u.role !== 'master') return 0;
+    const cut = onlineCutoff(today), n = s.plan.length;
+    s.plan = s.plan.filter(e => !(e.oid && e.date < cut));
+    const gone = n - s.plan.length; if (gone) log(s, u, 'Online orders older than ' + cut + ' deleted: ' + gone + ' lines');
+    return gone;
+  }
   function markOnlineReady(s, u, d, today) {
     const lines = s.plan.filter(e => e.oid && e.oid === d.oid);
     if (!lines.length) return fail('This online order was not found');
@@ -1770,7 +1780,7 @@ const Logic = (function () {
   function monthRange(s) { const d = parse(s); return { from: ymd(new Date(d.getFullYear(), d.getMonth(), 1)), to: ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0)) }; }
   function addMonths(s, n) { const d = parse(s); return ymd(new Date(d.getFullYear(), d.getMonth() + n, 1)); }
 
-  return { editBakeryOrder, deleteBakeryOrder, deleteBakeryDay, SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, frameDiff, frameEdge, liveStep, paperIn, LIVE_PAPER, ONLINE, BENTO_NAMES, onlineOrders, markOnlineReady, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
+  return { editBakeryOrder, deleteBakeryOrder, deleteBakeryDay, SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, frameDiff, frameEdge, liveStep, paperIn, LIVE_PAPER, ONLINE, BENTO_NAMES, onlineOrders, markOnlineReady, onlineCutoff, pruneOnline, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
 })();
 </script>
 
@@ -2414,9 +2424,9 @@ const Sync = (function () {
     return h + '</div>';
   }
   function onlineRecord(shops) {
-    const from = L.addDays(today(), -29), os = L.onlineOrders(S, shops, from, today()); if (!os.length) return '';
+    const from = L.onlineCutoff(today()), os = L.onlineOrders(S, shops, from, today()); if (!os.length) return '';
     const days = {}; os.forEach(o => { (days[o.date] = days[o.date] || []).push(o); });
-    let h = '<div class="card"><h4>🛵 Online orders — last 30 days (' + os.length + ')</h4>';
+    let h = '<div class="card"><h4>🛵 Online orders — last one month (' + os.length + ')</h4>';
     Object.keys(days).sort().reverse().forEach(d => {
       const list = days[d], cnt = {}, rd = list.filter(o => o.ready); list.forEach(o => { cnt[o.src] = (cnt[o.src] || 0) + 1; });
       const avg = rd.length ? Math.round(rd.reduce((a, o) => a + o.mins, 0) / rd.length) : null;
@@ -2427,7 +2437,7 @@ const Sync = (function () {
   }
   // Master only: daily online report for every shop (Swiggy / Zomato counts and ready time). The day is complete after 10 PM.
   function onlineReport() {
-    const from = L.addDays(today(), -29), os = L.onlineOrders(S, L.SHOPS, from, today()), td = today();
+    const from = L.onlineCutoff(today()), os = L.onlineOrders(S, L.SHOPS, from, today()), td = today();
     const days = {}; os.forEach(o => { (days[o.date] = days[o.date] || []).push(o); });
     if (!days[td]) days[td] = [];
     let h = '<div class="card"><h4>📊 Daily online report — all shops</h4>';
@@ -3465,6 +3475,7 @@ const Sync = (function () {
     let kicked = false; try { kicked = await Sync.deviceBeat(); } catch (e) { }
     if (kicked) { await kickOut(); return; }
     busy = ''; tab = me.role === 'sales' || me.role === 'shop' ? 'counter' : 'production'; mode = 'day'; date = today(); shopSel = 'all'; syncSt = 'ok';
+    try { if (L.pruneOnline(S, me, today())) save(); } catch (e) { }
     Sync.hooks.change = function (info) { if (info && info.kicked) { kickOut(); return; } try { notifyFor(info); } catch (e) { } clearTimeout(rt); rt = setTimeout(render, 250); };
     Sync.hooks.status = function (st) { if (st === 'SUBSCRIBED') { if (wasDown) refreshNow(false); wasDown = false; } else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') wasDown = true; };
     Sync.subscribe();
@@ -4306,6 +4317,7 @@ const Sync = (function () {
   function tabHtml() {
     if (me.role === 'bakery') return bakeryHome();
     if (me.role === 'sales' && ['counter', 'online', 'production', 'bakery', 'weekly', 'lists'].indexOf(tab) < 0) tab = 'counter';
+    if (tab === 'online' && ['master', 'sales', 'shop'].indexOf(me.role) < 0) tab = 'production';
     return tab === 'counter' ? counterTab() : tab === 'online' ? onlineTab() : tab === 'weekly' ? weeklyTab() : tab === 'bakery' ? salesBakery() : tab === 'lists' ? listsTab() : tab === 'closing' ? closingTab() : tab === 'sponge' ? spongeTab() : tab === 'more' ? moreTab() : entriesTab(tab);
   }
 
