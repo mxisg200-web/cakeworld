@@ -2547,7 +2547,7 @@ const Sync = (function () {
     h += '<div class="subhead">Your requests</div>' + (items.length ? items.map(itemCard).join('') : '<div class="empty">No requests yet.</div>');
     if (sp.length) h += '<div class="subhead" style="margin-top:14px">Sponge orders</div>' + sp.map(itemCard).join('');
     h += [today(), L.addDays(today(), 1)].map(d2 => bakeryPdf(me.shop, d2)).join('');
-    return h;
+    return h + spongeHistory([me.shop]);
   }
   function itemSheet() {
     const t = today();
@@ -3339,6 +3339,36 @@ const Sync = (function () {
     return h;
   }
 
+  // ---------- Bakery list: every day of the last 30 days, tap a day to open it ----------
+  const histOpen = new Set();
+  document.addEventListener('toggle', function (ev) {
+    const t = ev.target; if (!t || !t.dataset || !t.dataset.hist) return;
+    if (t.open) histOpen.add(t.dataset.hist); else histOpen.delete(t.dataset.hist);
+  }, true);
+  function spongeHistory(shops) {
+    const tn = today(), from = L.addDays(tn, -30);
+    const all = S.sponge.concat(S.items).filter(o => shops.includes(o.shop) && o.forDate >= from && o.forDate <= tn);
+    let h = '<div class="card" style="margin-top:16px"><h4>📅 Bakery list — last 30 days</h4>';
+    if (!all.length) return h + '<div class="muted">No Bakery orders in the last 30 days.</div></div>';
+    h += '<div class="muted">Tap a day to see its full list.</div>';
+    const dates = Array.from(new Set(all.map(o => o.forDate))).sort().reverse();
+    dates.forEach(d => {
+      const day = all.filter(o => o.forDate === d), spn = day.filter(o => o.type).reduce((a, o) => a + (Number(o.ordered) || 0), 0), itn = day.filter(o => !o.type).length;
+      const wait = day.filter(o => o.status !== 'ready').length, key = d;
+      h += '<details data-hist="' + key + '"' + (histOpen.has(key) ? ' open' : '') + ' style="border-top:1px solid #eee;padding:6px 0"><summary style="cursor:pointer;display:flex;justify-content:space-between;gap:8px;align-items:center"><span><b>' + esc(fmtShort(d)) + '</b>' + esc(rel(d)) + ' · ' + fmt(spn) + ' sponges' + (itn ? ' · ' + itn + (itn === 1 ? ' item' : ' items') : '') + '</span><span class="chip ' + (wait ? 'wait' : 'okc') + '">' + (wait ? wait + ' not ready' : 'all ready') + '</span></summary>';
+      shops.forEach(sh => {
+        const rows = day.filter(o => o.shop === sh).sort((a, b) => ((a.type ? 0 : 1) - (b.type ? 0 : 1)) || (a.type ? L.SPONGE_TYPES.indexOf(a.type) - L.SPONGE_TYPES.indexOf(b.type) : a.at - b.at));
+        if (!rows.length) return;
+        h += '<div class="subhead">🏪 ' + esc(sh) + '</div>' + rows.map(o => {
+          const cnt = hasCount(o) ? '<div class="by">' + (o.type ? 'Icing counted ' : 'Received ') + fmt(o.received) + (o.received !== o.ordered ? ' · ' + (o.received < o.ordered ? fmt(o.ordered - o.received) + ' short' : fmt(o.received - o.ordered) + ' extra') : ' · matches') + '</div>' : '';
+          return '<div class="tot"><div><b>' + esc(o.type || o.item) + '</b> × ' + fmt(o.ordered) + (o.type ? '' : ' ' + esc(o.unit || '')) + '<div class="by">' + (o.type ? 'sponge order' : 'asked') + ' by ' + esc(o.by || '') + '</div>' + cnt + '</div>' + bakeryChip(o) + '</div>';
+        }).join('');
+      });
+      h += '</details>';
+    });
+    return h + '</div>';
+  }
+
   // ---------- Bakery ticks, sponge slip ----------
   function bakeryHome() {
     const all = S.sponge.concat(S.items), cut = Date.now() - 2 * 86400000, groups = new Map();
@@ -3364,7 +3394,7 @@ const Sync = (function () {
     if (!open.length) h += '<div class="empty">Nothing waiting 👍</div>';
     h += open.map(card).join('');
     if (done.length) h += '<div class="subhead" style="margin-top:18px">Done in the last 2 days</div>' + done.map(card).join('');
-    return h;
+    return h + spongeHistory(L.SHOPS);
   }
   function spongeSheet() {
     const tm = L.addDays(today(), 1);
@@ -3411,6 +3441,7 @@ const Sync = (function () {
       });
     } else if (!S.items.some(o => shops.includes(o.shop) && o.forDate === date)) h += '<div class="empty">No Bakery orders or requests for this date.</div>';
     h += itemsSection(shops, date);
+    h += spongeHistory(shops);
     const diffs = L.spongeDiffs(S, shops, L.addDays(today(), -30), today());
     let sTot = 0, eTot = 0; diffs.forEach(o => { const d = o.received - o.ordered; if (d < 0) sTot -= d; else eTot += d; });
     h += '<div class="card" style="margin-top:16px"><h4>Sponge mistakes — last 30 days</h4><div style="margin-bottom:6px"><span class="chip ' + (sTot ? 'badc' : 'okc') + '">' + sTot + ' short in total</span> <span class="chip ' + (eTot ? 'wait' : 'okc') + '">' + eTot + ' extra in total</span></div>';
