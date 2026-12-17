@@ -2833,11 +2833,11 @@ const Sync = (function () {
     } catch (e) { }
   }
   // Says words out loud (English voice), at full volume of the phone
-  function sayLoud(text) {
+  function sayLoud(text, lang) {
     try { if (navigator.vibrate) navigator.vibrate([400, 150, 400, 150, 400]); } catch (e) { }
     try {
       const ss = window.speechSynthesis; if (!ss || typeof SpeechSynthesisUtterance === 'undefined') { loudChime(); return; }
-      const u = new SpeechSynthesisUtterance(text); u.lang = 'en-IN'; u.volume = 1; u.rate = 0.9; u.pitch = 1;
+      const u = new SpeechSynthesisUtterance(text); u.lang = lang || 'en-IN'; u.volume = 1; u.rate = 0.9; u.pitch = 1;
       ss.cancel(); ss.speak(u);
     } catch (e) { loudChime(); }
   }
@@ -3495,7 +3495,7 @@ const Sync = (function () {
       if (i.kind === 'notice' && i.type === 'INSERT' && me.role === 'sales' && e.shop === me.shop) { toast('⚠ Icing: ' + e.text + ' has run out'); loudBell(); return; }
       if (i.kind === 'production' && e.oid && me.role === 'sales') { if (!notifyFor.oids) notifyFor.oids = {}; if (!notifyFor.oids[e.oid]) { notifyFor.oids[e.oid] = 1; toast('🛵 ' + (e.src || 'Online') + ' order is Ready'); loudBell(); } return; }
       if (i.kind === 'production' && e.fromOrder && me.role === 'sales') msg = '✓ Ready: ' + e.item + ' × ' + e.qty;
-      else if (i.kind === 'plan' && me.role === 'shop' && e.oid && e.given) { if (e.shop !== me.shop) return; toast('🚫 ' + (e.src || 'Online') + ' order given from counter. Do not make it'); sayLoud((e.src || 'Online') + ' order. Do not make. Given from counter.'); return; }
+      else if (i.kind === 'plan' && me.role === 'shop' && e.oid && e.given) { if (e.shop !== me.shop) return; toast('🚫 ' + (e.src || 'Online') + ' order given from counter. Do not make it'); sayLoud(({ Swiggy: 'स्विगी', Zomato: 'ज़ोमैटो' }[e.src] || 'ऑनलाइन') + ' का ऑर्डर दे दिया है। इसे मत बनाइए।', 'hi-IN'); return; }
       else if (i.kind === 'plan' && me.role === 'shop' && e.oid) { if (!notifyFor.oids) notifyFor.oids = {}; if (!notifyFor.oids['n' + e.oid]) { notifyFor.oids['n' + e.oid] = 1; toast('🛵 New ' + (e.src || 'online') + ' order: ' + e.item + ' × ' + e.qty); const w = (e.src || 'Online') + ' order. '; sayLoud(w + w); } return; }
       else if (i.kind === 'plan' && me.role === 'shop') msg = '📋 New order list from Sales: ' + e.item + ' × ' + e.qty;
       else if (i.kind === 'closing' && e.weekly && !e.ack && me.role === 'sales') msg = '🗓 New weekly purchase list: ' + e.text + ' (' + fmtShort(e.forDate) + ')';
