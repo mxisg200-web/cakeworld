@@ -1575,7 +1575,7 @@ const Logic = (function () {
   // live camera: is the picture still? did a new slip come? (small grey frames)
   function frameDiff(a, b) { if (!a || !b || a.length !== b.length || !a.length) return 255; let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; }
   function frameEdge(g, w, h) { if (!g || g.length < w * h || w < 2) return 0; let s = 0, n = 0; for (let y = 0; y < h; y += 2) for (let x = 1; x < w; x++) { s += Math.abs(g[y * w + x] - g[y * w + x - 1]); n++; } return n ? s / n : 0; }
-  const LIVE_STILL = 5, LIVE_EDGE = 4, LIVE_MOVE = 12, LIVE_NEED = 4;
+  const LIVE_STILL = 5, LIVE_EDGE = 4, LIVE_MOVE = 12, LIVE_NEED = 3;
   // st = {still, armed}; m = {diff (vs last frame), edge (how much writing/detail), vsShot (vs the frame we last captured)}; true = capture now
   function liveStep(st, m) {
     if (m.diff < LIVE_STILL && m.edge >= LIVE_EDGE) st.still++; else st.still = 0;
@@ -2111,7 +2111,18 @@ const Sync = (function () {
       if (el) { el.textContent = '⏳ Getting the slip reader ready (only the first time)… ' + p + '%'; shown = true; }
     });
     try { return await r.readSlip(b64, Logic, 'image/jpeg'); }
-    finally { const h = document.getElementById('liveHint'); if (shown && h) h.textContent = 'Hold one slip still for 1 second'; }
+    finally { const h = document.getElementById('liveHint'); if (shown && h) h.textContent = 'Hold the slip still for a moment'; }
+  }
+  // live camera: start loading the reader as soon as the camera opens, so the first slip is read straight away
+  async function scanWarm() {
+    try {
+      if (!scanReader) scanReader = import('./scan-reader.mjs').catch(function (e) { scanReader = null; throw e; });
+      const r = await scanReader, el = () => document.getElementById('liveHint');
+      if (el()) el().textContent = '⏳ Getting the slip reader ready…';
+      r.onProgress(function (p) { if (el()) el().textContent = '⏳ Getting the slip reader ready (only the first time)… ' + p + '%'; });
+      await r.warm();
+      if (el()) el().textContent = 'Hold the slip still for a moment';
+    } catch (e) { const h = document.getElementById('liveHint'); if (h) h.textContent = 'Hold the slip still for a moment'; }
   }
   async function erpSave(rep, fileName) {
     const d = await sb.from('erp_reports').delete().eq('shop', rep.shop).eq('kind', rep.kind).eq('period_from', rep.from).eq('period_to', rep.to);
@@ -2209,7 +2220,7 @@ const Sync = (function () {
     const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
     if (sub && sb) await sb.from('push_subs').delete().eq('endpoint', sub.endpoint);
   }
-  return { init, signIn, signOut, deviceBeat, deviceDrop, revokeDevice, removeDevice, deviceId: devId, session: loadMe, loadAll, refresh, push, subscribe, erpLoad, erpSave, scanList, scanListB64, scanFrame, erpDelete, boardLoad, boardPeople, boardLogins, boardPersonAdd, boardClaim, boardPersonSet, boardPersonDelete, boardSend, boardUrl, boardDelete, boardSubscribe, boardUnsubscribe, chatLoad, chatSend, chatUrl, chatDelete, chatSubscribe, chatUnsubscribe, pushSave, pushDrop, unsubscribe, setup, staffSql, SLOTS, hooks, pendingCount: () => pending, isDirty: () => dirty, clearDirty: () => { dirty = false; }, state: () => S, _map: { recRow, fromRec, bakRow, fromBak, reqRow, fromReq, rowsOf, stable } };
+  return { init, signIn, signOut, deviceBeat, deviceDrop, revokeDevice, removeDevice, deviceId: devId, session: loadMe, loadAll, refresh, push, subscribe, erpLoad, erpSave, scanList, scanListB64, scanFrame, scanWarm, erpDelete, boardLoad, boardPeople, boardLogins, boardPersonAdd, boardClaim, boardPersonSet, boardPersonDelete, boardSend, boardUrl, boardDelete, boardSubscribe, boardUnsubscribe, chatLoad, chatSend, chatUrl, chatDelete, chatSubscribe, chatUnsubscribe, pushSave, pushDrop, unsubscribe, setup, staffSql, SLOTS, hooks, pendingCount: () => pending, isDirty: () => dirty, clearDirty: () => { dirty = false; }, state: () => S, _map: { recRow, fromRec, bakRow, fromBak, reqRow, fromReq, rowsOf, stable } };
 })();
 </script>
 
@@ -3718,7 +3729,7 @@ const Sync = (function () {
       '<div id="liveRing" style="position:absolute;left:14px;right:14px;top:14px;bottom:14px;border:4px solid rgba(255,255,255,.65);border-radius:18px"></div>' +
       '<div id="liveFlash" style="position:absolute;left:0;right:0;top:40%;text-align:center;font-size:84px;opacity:0;transition:opacity .25s">✅</div>' +
       '<div id="liveToast" style="position:absolute;left:12px;right:12px;top:12px;padding:12px 14px;border-radius:14px;font-size:20px;font-weight:700;display:none;color:#fff;text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.5)"></div>' +
-      '<div id="liveHint" style="position:absolute;left:0;right:0;bottom:10px;text-align:center;font-size:14px;text-shadow:0 1px 3px #000">Hold one slip still for 1 second</div></div>' +
+      '<div id="liveHint" style="position:absolute;left:0;right:0;bottom:10px;text-align:center;font-size:14px;text-shadow:0 1px 3px #000">Hold the slip still for a moment</div></div>' +
       '<div id="liveList" style="max-height:32vh;overflow:auto;background:#fff;color:#1c1917;padding:8px 12px;font-size:14px"></div>' +
       '<div style="padding:8px 14px;background:#1c1917"><button type="button" class="btn primary big" data-act="livesnap">📸 Capture now</button></div></div>';
   }
@@ -3729,7 +3740,7 @@ const Sync = (function () {
     const root = $('#live-root'); if (!root) return;
     const shop = (ta.form && val(ta.form, 'shop')) || (me && me.shop) || '';
     live = { shop: shop, st: { still: 0, armed: true }, prev: null, shot: null, q: [], busy: false, added: 0, items: [], dups: [], undo: [], failed: [], tt: null, pause: 0, timer: null, stream: null, cv: null, menu: Object.keys(L.PRICES) };
-    root.innerHTML = liveHtml(); liveUpdate();
+    root.innerHTML = liveHtml(); liveUpdate(); Sync.scanWarm();
     navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false }).then(function (stream) {
       if (!live) { try { stream.getTracks().forEach(t => t.stop()); } catch (e) { } return; }
       live.stream = stream; const v = document.getElementById('liveVid');
