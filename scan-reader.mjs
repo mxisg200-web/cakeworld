@@ -499,7 +499,7 @@ export function cleanText(t) {
 
 // handwritten "½ kg" / "1/2 kg" / "1 kg" often come back a little wrong ("Ya kg", "1/a lg", "% kg", "1 kq"):
 // put them back as "1/2 kg" / "1 kg" before the menu reader sees them
-const KGISH = '(?:kgs?|k\\.g|kq|kj|ky|k9|kc|kcg|lg|lq|ig|1g|leg|lcg|lag|lig|log|lkg|hg|xg|rg|ks|ka)';
+const KGISH = '(?:kgs?|k\\.g|kq|kj|ky|k9|kc|kcg|lg|lq|ig|1g|leg|lcg|lag|lig|log|lkg|hg|xg|rg|ks|ka|k)';
 const HALFISH = '(?:½|[1li|]\\s*\\/\\s*[2za]|[yv]\\s*[2z]|ya|va|%|12)';
 export function fixWeight(t) {
   let s = String(t || '');
@@ -528,7 +528,7 @@ export function menuGuess(name, L) {
     const mm = letters(m); let best = 0;
     tries.forEach(t => {
       let p = 0; while (p < t.length && p < mm.length && t[p] === mm[p]) p++;
-      const pre = p >= 6 ? p / mm.length : 0;                                     // "butterscot" of "butterscotch"
+      const pre = p >= 6 && p / mm.length >= 0.8 ? p / mm.length : 0;                                     // "butterscot" of "butterscotch"
       const whole = 1 - lev(t, mm) / Math.max(t.length, mm.length);
       const head = t.length > mm.length ? 1 - lev(t.slice(0, mm.length), mm) / mm.length - 0.05 : 0;   // extra letters read at the end
       best = Math.max(best, pre, whole, head);
@@ -554,8 +554,10 @@ export function menuHint(name, L) {
     let tot = 0, sum = 0; for (const w of ws) { sum += w.length * Math.max(0, 1 - semi(w, t) / w.length); tot += w.length; }
     return sum / tot * (0.75 + 0.25 * Math.min(1, tot / t.length));
   };
+  // every word of the cake must show in what was read ("White" alone is not White Chip: "chip" is not there)
+  const each = m => m.toLowerCase().split(/\s+/).map(letters).filter(w => w && w !== 'cake').every(w => { const d = semi(w, t); return w.length - d >= 3 || 1 - d / w.length >= 0.75; });
   const ranked = Object.keys((L && L.PRICES) || {}).map(m => [m, fit(m)]).sort((a, b) => b[1] - a[1]);
-  if (!ranked.length || ranked[0][1] < 0.45 || (ranked[1] && ranked[0][1] - ranked[1][1] < 0.05)) return '';
+  if (!ranked.length || ranked[0][1] < 0.45 || (ranked[1] && ranked[0][1] - ranked[1][1] < 0.05) || !each(ranked[0][0])) return '';
   return ranked[0][0];
 }
 
@@ -616,6 +618,8 @@ function item(L, text, sure0) {
   cs.forEach(c => {
     if (!c || (!c.cake && !(c.name || '').trim())) return;
     const menu = !!c.cake && (!c.other || /cup\s*cake|pastr/i.test(c.cake));
+    if (letters(c.cake || c.name).length < 3) return;                                   // "'" , "jig"-size scraps
+    if (!menu && !guess && !(c.weight > 0) && !/cup\s*cake|pastr/i.test(text)) return;   // not a menu cake and no weight: floor, lid, chair…
     out.push({ name: c.cake || c.name, kind: KIND_OF(c), kg: c.weight || 0, qty: c.qty || 1, model: !!c.model, crossed: false, time: '', sure: menu && c.state === 'ok' ? (sure0 || 0.9) : 0.5, raw: text.slice(0, 60), guess: guess });
   });
   return out;

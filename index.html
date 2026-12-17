@@ -1583,6 +1583,16 @@ const Logic = (function () {
     if (st.still >= LIVE_NEED) { st.armed = false; st.still = 0; return true; }
     return false;
   }
+  // is a sheet of paper in view? whitish pixels clearly brighter than the rest, or a frame that is mostly white paper (d = rgba)
+  const LIVE_PAPER = 0.07;
+  function paperIn(d, n) {
+    if (!d || d.length < n * 4 || !n) return 0;
+    const g = new Float32Array(n); let white = 0;
+    for (let i = 0; i < n; i++) { const r = d[i * 4], gg = d[i * 4 + 1], b = d[i * 4 + 2], mn = Math.min(r, gg, b), mx = Math.max(r, gg, b); g[i] = (r + gg + b) / 3; if (mn > 150 && mx - mn < 30) white++; }
+    const med = Float32Array.from(g).sort()[n >> 1]; let rel = 0;
+    for (let i = 0; i < n; i++) { const r = d[i * 4], gg = d[i * 4 + 1], b = d[i * 4 + 2], mn = Math.min(r, gg, b), mx = Math.max(r, gg, b); if (mn > med + 25 && mx - mn < 30) rel++; }
+    return Math.max(rel / n, white / n > 0.4 ? 1 : 0);
+  }
   function scanKey(x) { return [x.kind, String(x.name).toLowerCase().replace(/[^a-z0-9]+/g, ''), x.kg, x.qty, x.model ? 'm' : '', String(x.time || '').toLowerCase().replace(/[^a-z0-9]+/g, '')].join('|'); }
   const inr = n => '₹' + Math.round(n).toLocaleString('en-IN');
   function fmtDay(d) { const p = d.split('-'); return Number(p[2]) + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(p[1]) - 1]; }
@@ -1714,7 +1724,7 @@ const Logic = (function () {
   function monthRange(s) { const d = parse(s); return { from: ymd(new Date(d.getFullYear(), d.getMonth(), 1)), to: ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0)) }; }
   function addMonths(s, n) { const d = parse(s); return ymd(new Date(d.getFullYear(), d.getMonth() + n, 1)); }
 
-  return { editBakeryOrder, deleteBakeryOrder, deleteBakeryDay, SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, frameDiff, frameEdge, liveStep, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
+  return { editBakeryOrder, deleteBakeryOrder, deleteBakeryDay, SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, frameDiff, frameEdge, liveStep, paperIn, LIVE_PAPER, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
 })();
 </script>
 
@@ -3791,7 +3801,11 @@ const Sync = (function () {
     const m = { diff: s.prev ? L.frameDiff(s.prev, g) : 255, edge: L.frameEdge(g, 80, 60), vsShot: s.shot ? L.frameDiff(s.shot, g) : 255 };
     s.prev = g; const fire = L.liveStep(s.st, m), r = document.getElementById('liveRing');
     if (r) r.style.borderColor = s.st.armed ? (s.st.still > 0 ? '#f59e0b' : 'rgba(255,255,255,.65)') : '#22c55e';
-    if (fire) { if (Date.now() < s.pause) { s.st.armed = true; return; } s.shot = g; liveCapture(); }
+    if (fire) {
+      if (Date.now() < s.pause) { s.st.armed = true; return; }
+      if (L.paperIn(d, 4800) < L.LIVE_PAPER) { s.st.armed = true; return; }   // no slip in view (floor, table, chair): nothing to read
+      s.shot = g; liveCapture();
+    }
   }
   function liveCapture() {
     const s = live, v = document.getElementById('liveVid'); if (!s) return;
@@ -3810,14 +3824,16 @@ const Sync = (function () {
     const s = live; if (!s || s.busy || !s.q.length) return; s.busy = true; const job = s.q.shift(); liveUpdate();
     try {
       const ta = $('#tpText'); if (!ta) throw new Error('The sheet was closed');
-      const resp = await Sync.scanListB64(job.b64, s.menu), r = scanIngest(resp, ta, s.shop);
+      let tm = null;
+      const resp = await Promise.race([Sync.scanListB64(job.b64, s.menu), new Promise((res, rej) => { tm = setTimeout(() => rej(new Error('Gave up after 90 seconds')), 90000); })]).finally(() => clearTimeout(tm));
+      const r = scanIngest(resp, ta, s.shop);
       let h = '', toast = '', bg = '#15803d';
       job.it.pr = r.pr;
       // each cake shows once: ✅ when read clearly, ⚠ when it needs a look (still added, can be removed)
       r.added.forEach(x => {
         s.undo.push({ text: L.scanText(x), key: L.scanKey(x), it: job.it });
         const btn = ' <button type="button" class="link" data-act="liveundo" data-i="' + (s.undo.length - 1) + '">✖ remove</button>';
-        h += r.unsure.indexOf(x) >= 0 ? '<div style="color:#b45309">⚠ Not sure: ' + esc(scanLabel(x)) + (x.guess ? '? (पढ़ा: ' + esc(x.raw) + ')' : '') + (x.kind === 'cake' && !(x.kg > 0) ? ' · वज़न पढ़ नहीं पाया' : '') + ' — check it below' + btn + '</div>' : '<div>✅ ' + esc(scanLabel(x)) + btn + '</div>';
+        h += r.unsure.indexOf(x) >= 0 ? '<div style="color:#b45309">⚠ Not sure: ' + esc(scanLabel(x)) + (x.guess ? '?' : '') + (x.raw && x.raw.toLowerCase() !== String(x.name).toLowerCase() ? ' (पढ़ा: ' + esc(x.raw) + ')' : '') + (x.kind === 'cake' && !(x.kg > 0) ? ' · वज़न पढ़ नहीं पाया' : '') + ' — check it below' + btn + '</div>' : '<div>✅ ' + esc(scanLabel(x)) + btn + '</div>';
       });
       s.added += r.added.length;
       if (r.added.length) { toast = '✅ Added: ' + r.added.map(x => esc(scanLabel(x))).join(' · '); liveFlash(true); }
