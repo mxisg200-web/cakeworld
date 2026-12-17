@@ -3813,10 +3813,15 @@ const Sync = (function () {
       const resp = await Sync.scanListB64(job.b64, s.menu), r = scanIngest(resp, ta, s.shop);
       let h = '', toast = '', bg = '#15803d';
       job.it.pr = r.pr;
-      r.added.forEach(x => { s.undo.push({ text: L.scanText(x), key: L.scanKey(x), it: job.it }); h += '<div>✅ ' + esc(scanLabel(x)) + ' <button type="button" class="link" data-act="liveundo" data-i="' + (s.undo.length - 1) + '">✖ remove</button></div>'; });
+      // each cake shows once: ✅ when read clearly, ⚠ when it needs a look (still added, can be removed)
+      r.added.forEach(x => {
+        s.undo.push({ text: L.scanText(x), key: L.scanKey(x), it: job.it });
+        const btn = ' <button type="button" class="link" data-act="liveundo" data-i="' + (s.undo.length - 1) + '">✖ remove</button>';
+        h += r.unsure.indexOf(x) >= 0 ? '<div style="color:#b45309">⚠ Not sure: ' + esc(scanLabel(x)) + (x.kind === 'cake' && !(x.kg > 0) ? ' · वज़न पढ़ नहीं पाया' : '') + ' — check it below' + btn + '</div>' : '<div>✅ ' + esc(scanLabel(x)) + btn + '</div>';
+      });
       s.added += r.added.length;
       if (r.added.length) { toast = '✅ Added: ' + r.added.map(x => esc(scanLabel(x))).join(' · '); liveFlash(true); }
-      if (r.unsure.length) { h += '<div style="color:#b45309">⚠ Not sure: ' + r.unsure.map(x => esc(scanLabel(x))).join(' · ') + ' — check it below</div>'; toast = '⚠ Please check: ' + r.unsure.map(x => esc(scanLabel(x))).join(' · '); bg = '#b45309'; }
+      if (r.unsure.length) { toast = '⚠ Please check: ' + r.unsure.map(x => esc(scanLabel(x))).join(' · '); bg = '#b45309'; }
       if (r.noSize.length) { h += '<div style="color:#b45309">⚠ Size not written above these, not counted (वज़न नहीं लिखा): ' + r.noSize.map(esc).join(' · ') + '</div>'; if (!toast) { toast = '⚠ Size not written, not counted'; bg = '#b45309'; } }
       r.dups.forEach(dd => { s.dups.push(dd); h += '<div>↺ ये पर्ची पहले स्कैन हो चुकी है · Already scanned: ' + esc(dd.label) + ' <button type="button" class="link" data-act="livedup" data-i="' + (s.dups.length - 1) + '">It is another slip → add</button></div>'; });
       if (r.dups.length) { toast = '↺ ये पर्ची पहले स्कैन हो चुकी है · Already scanned'; bg = '#475569'; }
