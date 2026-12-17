@@ -344,7 +344,10 @@ export function readingLines(img, turn) {
     }
     if (cur) segs.push(cur);
   }
-  const good = segs.filter(g => g.n > med * med * 0.6 && g.x1 - g.x0 + 1 >= med * 0.8);
+  // a real line has some ink; specks don't. Thin pens leave little ink, so count it against the pen's stroke width too
+  // (a short "1 kg" line: tall with the long g tail, wide enough, a few pieces)
+  const good = segs.filter(g => g.x1 - g.x0 + 1 >= med * 0.8 && (g.n > med * med * 0.6 ||
+    (g.n > Math.max(med * sw * 4, med * med * 0.25) && g.y1 - g.y0 + 1 >= med * 1.6 && g.x1 - g.x0 + 1 >= med * 2 && g.k >= 2)));
   // columns: segments whose left edges line up
   const W = t.w, colOf = g => good.filter(o => o.x0 < g.x0 - W * 0.12).length ? null : 0;
   good.sort((p, q) => p.x0 - q.x0); const cols = [];
@@ -490,12 +493,13 @@ export function cleanText(t) {
   s = s.replace(/\b(?=[0-9oO]*[0-9])[0-9oO]+(?=\s*(kg|gm|g)\b)/gi, m => m.replace(/[oO]/g, '0'));   // "5oo gm"
   s = s.replace(/(\d)\s*[,.]\s*(?=\d{3}\b)/g, '$1');
   s = fixWeight(s);
+  s = s.replace(/(^|\s)[(\[{cC]?\s*m[o0]d[eoa]?[l1I|!]\s*[)\]}]?\.?(?=\s|$)/g, '$1model ');   // "(model)" read as "Cmodel)", "mode!"
   return s.replace(/\s+/g, ' ').replace(/^[\s.,:;\-–]+|[\s.,:;\-–]+$/g, '').trim();
 }
 
 // handwritten "½ kg" / "1/2 kg" / "1 kg" often come back a little wrong ("Ya kg", "1/a lg", "% kg", "1 kq"):
 // put them back as "1/2 kg" / "1 kg" before the menu reader sees them
-const KGISH = '(?:kgs?|k\\.g|kq|kj|ky|k9|kc|lg|lq|ig|1g|leg|lkg|hg|xg|rg|ks|ka)';
+const KGISH = '(?:kgs?|k\\.g|kq|kj|ky|k9|kc|kcg|lg|lq|ig|1g|leg|lcg|lag|lig|log|lkg|hg|xg|rg|ks|ka)';
 const HALFISH = '(?:½|[1li|]\\s*\\/\\s*[2za]|[yv]\\s*[2z]|ya|va|%|12)';
 export function fixWeight(t) {
   let s = String(t || '');
@@ -533,6 +537,25 @@ export function menuGuess(name, L) {
   };
   const ranked = Object.keys((L && L.PRICES) || {}).map(m => [m, score(m)]).sort((a, b) => b[1] - a[1]);
   if (!ranked.length || ranked[0][1] < 0.75 || (ranked[1] && ranked[0][1] - ranked[1][1] < 0.1)) return '';
+  return ranked[0][0];
+}
+
+// a name read badly ("Infinite dufillp" for "White truffle"): the menu cake whose words fit best, word by word.
+// Only a hint: the line is still marked to check, with what was read shown next to it.
+function semi(w, t) {
+  const m = w.length, n = t.length; let p = new Array(n + 1).fill(0);
+  for (let i = 1; i <= m; i++) { const c = [i]; for (let j = 1; j <= n; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (w[i - 1] === t[j - 1] ? 0 : 1)); p = c; }
+  return Math.min(...p);
+}
+export function menuHint(name, L) {
+  const t = letters(name); if (t.length < 5) return '';
+  const fit = m => {
+    const ws = m.toLowerCase().split(/\s+/).map(letters).filter(w => w && w !== 'cake'); if (!ws.length) return 0;
+    let tot = 0, sum = 0; for (const w of ws) { sum += w.length * Math.max(0, 1 - semi(w, t) / w.length); tot += w.length; }
+    return sum / tot * (0.75 + 0.25 * Math.min(1, tot / t.length));
+  };
+  const ranked = Object.keys((L && L.PRICES) || {}).map(m => [m, fit(m)]).sort((a, b) => b[1] - a[1]);
+  if (!ranked.length || ranked[0][1] < 0.45 || (ranked[1] && ranked[0][1] - ranked[1][1] < 0.05)) return '';
   return ranked[0][0];
 }
 
@@ -578,22 +601,22 @@ function dropTimeDate(t) {
 const WEIGHTISH = /^[\s(]*(\d+(\s*\/\s*\d+)?|½|y2|v2|half|l|i)?\s*(kg|k\.?g|kilo|gm|g|gms|grams?)?\s*(model)?\s*[)\s]*([x×*]?\s*\d{1,2})?[\s)]*$/i;
 function item(L, text, sure0) {
   const out = [];
-  let cs = L.parseTyped(text, 'production') || [];
+  let cs = L.parseTyped(text, 'production') || [], guess = false;
   // one line, not read as a menu cake: try the closest menu name with the same weight and count
   if (cs.length === 1 && cs[0] && (!cs[0].cake || cs[0].other) && !/cup\s*cake|pastr/i.test(text)) {
-    const c = cs[0], nm = String(c.name || '').trim(), g = menuGuess(nm || text, L);
+    const c = cs[0], nm = String(c.name || '').trim(), strong = menuGuess(nm || text, L), g = strong || menuHint(nm || text, L);
     if (g) {
       const i = nm ? text.toLowerCase().indexOf(nm.toLowerCase()) : -1;
       const rest = i >= 0 ? text.slice(0, i) + ' ' + text.slice(i + nm.length) : text.replace(/^[a-z\s]+/i, ' ');
       const cs2 = L.parseTyped((g + ' ' + rest).replace(/\s+/g, ' ').trim(), 'production') || [];
-      if (cs2.length === 1 && cs2[0].cake === g) { cs = cs2; sure0 = 0.75; }
-      else if (cs2.length === 1 && (cs2[0].cands || [])[0] === g) cs = [Object.assign({}, cs2[0], { cake: g, other: false })];   // weight not read: name it, still ask to check
+      if (cs2.length === 1 && cs2[0].cake === g) { cs = cs2; sure0 = strong ? 0.75 : 0.5; guess = !strong; }
+      else if (cs2.length === 1 && (cs2[0].cands || [])[0] === g) { cs = [Object.assign({}, cs2[0], { cake: g, other: false })]; guess = !strong; }   // weight not read: name it, still ask to check
     }
   }
   cs.forEach(c => {
     if (!c || (!c.cake && !(c.name || '').trim())) return;
     const menu = !!c.cake && (!c.other || /cup\s*cake|pastr/i.test(c.cake));
-    out.push({ name: c.cake || c.name, kind: KIND_OF(c), kg: c.weight || 0, qty: c.qty || 1, model: !!c.model, crossed: false, time: '', sure: menu && c.state === 'ok' ? (sure0 || 0.9) : 0.5, raw: text.slice(0, 60) });
+    out.push({ name: c.cake || c.name, kind: KIND_OF(c), kg: c.weight || 0, qty: c.qty || 1, model: !!c.model, crossed: false, time: '', sure: menu && c.state === 'ok' ? (sure0 || 0.9) : 0.5, raw: text.slice(0, 60), guess: guess });
   });
   return out;
 }

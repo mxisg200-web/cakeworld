@@ -1560,7 +1560,7 @@ const Logic = (function () {
       const kind = ['cake', 'pastry', 'cupcake', 'other'].indexOf(x.kind) >= 0 ? x.kind : 'cake';
       let kg = Number(x.kg); if (!(kg > 0) || kg > 25 || kind === 'pastry' || kind === 'cupcake') kg = 0;
       const q = Math.round(Number(x.qty)), sure = Number(x.sure);
-      out.push({ name: nm, kind: kind, kg: Math.round(kg * 1000) / 1000, qty: q >= 1 && q <= 500 ? q : 1, model: !!x.model, crossed: !!x.crossed, time: String(x.time || '').replace(/\s+/g, ' ').trim().slice(0, 10), sure: isFinite(sure) && x.sure !== null && x.sure !== '' ? sure : 1, raw: String(x.raw || nm).slice(0, 60) });
+      out.push({ name: nm, kind: kind, kg: Math.round(kg * 1000) / 1000, qty: q >= 1 && q <= 500 ? q : 1, model: !!x.model, crossed: !!x.crossed, time: String(x.time || '').replace(/\s+/g, ' ').trim().slice(0, 10), sure: isFinite(sure) && x.sure !== null && x.sure !== '' ? sure : 1, raw: String(x.raw || nm).slice(0, 60), guess: !!x.guess });
     });
     return out;
   }
@@ -3817,7 +3817,7 @@ const Sync = (function () {
       r.added.forEach(x => {
         s.undo.push({ text: L.scanText(x), key: L.scanKey(x), it: job.it });
         const btn = ' <button type="button" class="link" data-act="liveundo" data-i="' + (s.undo.length - 1) + '">✖ remove</button>';
-        h += r.unsure.indexOf(x) >= 0 ? '<div style="color:#b45309">⚠ Not sure: ' + esc(scanLabel(x)) + (x.kind === 'cake' && !(x.kg > 0) ? ' · वज़न पढ़ नहीं पाया' : '') + ' — check it below' + btn + '</div>' : '<div>✅ ' + esc(scanLabel(x)) + btn + '</div>';
+        h += r.unsure.indexOf(x) >= 0 ? '<div style="color:#b45309">⚠ Not sure: ' + esc(scanLabel(x)) + (x.guess ? '? (पढ़ा: ' + esc(x.raw) + ')' : '') + (x.kind === 'cake' && !(x.kg > 0) ? ' · वज़न पढ़ नहीं पाया' : '') + ' — check it below' + btn + '</div>' : '<div>✅ ' + esc(scanLabel(x)) + btn + '</div>';
       });
       s.added += r.added.length;
       if (r.added.length) { toast = '✅ Added: ' + r.added.map(x => esc(scanLabel(x))).join(' · '); liveFlash(true); }
