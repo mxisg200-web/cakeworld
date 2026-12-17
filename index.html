@@ -1922,7 +1922,7 @@ const Sync = (function () {
     return n;
   }
   // The person's own name, typed after each PIN sign-in on this phone (Master sees it beside the phone)
-  function personLabel() { let n = ''; try { n = window.localStorage.getItem('cw_person') || ''; } catch (e) { } n = n.trim().slice(0, 40); return n ? '👤 ' + n + ' · ' : ''; }
+  function personLabel() { let n = ''; try { n = window.localStorage.getItem('cw_person') || ''; } catch (e) { } n = n.trim().slice(0, 40); let ph = ''; try { ph = window.localStorage.getItem('cw_phone') || ''; } catch (e) { } return (n ? '👤 ' + n + ' · ' : '') + (/^\d{10}$/.test(ph) ? '📞 ' + ph + ' · ' : ''); }
   function devForget() { try { window.localStorage.removeItem(DEV_KEY); } catch (e) { } window.__cwDev = null; }
   function devLabel(id) {
     let ua = ''; try { ua = navigator.userAgent || ''; } catch (e) { }
@@ -2399,7 +2399,7 @@ const Sync = (function () {
   let nameFor = null;
   function loginHtml() {
     if (location.hash === '#setup') return setupHtml();
-    if (nameFor) return '<div class="login"><div class="logo">👤</div><h1>What is your name?</h1><p>' + esc(nameFor.name) + '</p><form data-form="whoami"><input name="f_name" maxlength="40" placeholder="Your name" autocomplete="off"><div class="err">' + esc(loginErr) + '</div><button class="btn primary big">Continue</button></form></div>';
+    if (nameFor) return '<div class="login"><div class="logo">👤</div><h1>What is your name?</h1><p>' + esc(nameFor.name) + '</p><form data-form="whoami"><input name="f_name" maxlength="40" placeholder="Your name" autocomplete="off"><input type="tel" name="f_phone" inputmode="numeric" maxlength="14" placeholder="Mobile number" autocomplete="off" style="margin-top:10px"><div class="err">' + esc(loginErr) + '</div><button class="btn primary big">Continue</button></form></div>';
     return '<div class="login"><div class="logo">🎂</div><h1>Cake World</h1><p>Production · Orders · Bakery</p>' +
       (busy ? '<div class="loading">' + esc(busy) + '</div>' :
         '<form data-form="login"><input type="password" name="f_pin" inputmode="numeric" maxlength="8" placeholder="Enter your PIN" autocomplete="off"><div class="err">' + esc(loginErr) + '</div><button class="btn primary big">Sign in</button></form>') +
@@ -3535,8 +3535,8 @@ const Sync = (function () {
     render();
   }
   async function startSession(u) {
-    let pn = ''; try { pn = localStorage.getItem('cw_person') || ''; } catch (e) { }
-    if (!pn.trim()) { nameFor = u; busy = ''; render(); return; }
+    let pn = '', pp = ''; try { pn = localStorage.getItem('cw_person') || ''; pp = localStorage.getItem('cw_phone') || ''; } catch (e) { }
+    if (!pn.trim() || !/^\d{10}$/.test(pp)) { nameFor = u; busy = ''; render(); return; }
     nameFor = null;
     me = u; busy = 'Loading data…'; loginErr = ''; render();
     try { S = await Sync.loadAll(); }
@@ -3561,7 +3561,7 @@ const Sync = (function () {
     pin = String(pin || '').trim();
     if (!/^\d{4,8}$/.test(pin)) { loginErr = 'Enter your PIN (numbers only)'; render(); return; }
     busy = 'Signing in…'; loginErr = ''; render();
-    try { const u = await Sync.signIn(pin); if (!u) throw new Error('Could not sign in'); try { await Sync.deviceDrop(); } catch (x) { } try { localStorage.removeItem('cw_person'); } catch (x) { } await startSession(u); }
+    try { const u = await Sync.signIn(pin); if (!u) throw new Error('Could not sign in'); try { await Sync.deviceDrop(); } catch (x) { } try { localStorage.removeItem('cw_person'); localStorage.removeItem('cw_phone'); } catch (x) { } await startSession(u); }
     catch (e) { busy = ''; loginErr = msgOf(e); render(); }
   }
   // ---------- Lists for the Sales manager (print / save as PDF) ----------
@@ -3749,7 +3749,7 @@ const Sync = (function () {
       h += '<div class="row" style="margin-top:8px"><div class="grow"><b>' + esc(n) + '</b></div><span class="chip ' + (g.length > 2 ? 'wait' : 'grey') + '">' + g.length + (g.length === 1 ? ' phone' : ' phones') + '</span></div>';
       g.forEach(d => {
         const on = now - d.lastSeen < 6 * 60000;
-        h += '<div class="row" style="padding-left:6px"><div class="grow"><div>' + (on ? '🟢 ' : '⚪ ') + esc(d.label) + (d.id === mine ? ' <span class="chip okc">this phone</span>' : '') + (d.firstSeen && now - d.firstSeen < 86400000 && d.id !== mine ? ' <span class="chip wait">🆕 new · ' + esc(agoText(d.firstSeen)) + '</span>' : '') + '</div><div class="muted">' + (on ? 'online now' : 'last seen ' + esc(agoText(d.lastSeen))) + '</div></div>' +
+        h += '<div class="row" style="padding-left:6px"><div class="grow"><div>' + (on ? '🟢 ' : '⚪ ') + esc(d.label) + (d.id === mine ? ' <span class="chip okc">this phone</span>' : '') + ((d.label.match(/📞 (\d{10})/) || [])[1] ? ' <a class="chip okc" href="tel:+91' + d.label.match(/📞 (\d{10})/)[1] + '">📞 Call</a>' : '') + (d.firstSeen && now - d.firstSeen < 86400000 && d.id !== mine ? ' <span class="chip wait">🆕 new · ' + esc(agoText(d.firstSeen)) + '</span>' : '') + '</div><div class="muted">' + (on ? 'online now' : 'last seen ' + esc(agoText(d.lastSeen))) + '</div></div>' +
           (d.id === mine ? '' : d.revoked ? '<span class="chip grey">logging out…</span> <button class="btn sec" style="width:auto;padding:8px 12px" data-act="devrm" data-id="' + esc(d.id) + '">Remove</button>' : '<button class="btn bad" style="width:auto;padding:8px 12px" data-act="devout" data-id="' + esc(d.id) + '">Log out</button>') + '</div>';
       });
     });
@@ -4694,7 +4694,7 @@ const Sync = (function () {
     const showErr = m => { const b = $('#ferr'); if (b) b.textContent = m; else toast(m); };
     let r;
     if (kind === 'login') { doLogin(val(f, 'pin')); return; }
-    if (kind === 'whoami') { const nm = String(val(f, 'name') || '').replace(/\s+/g, ' ').trim(); if (nm.length < 2) { loginErr = 'Type your name'; render(); return; } try { localStorage.setItem('cw_person', nm.slice(0, 40)); } catch (x) { } loginErr = ''; const u = nameFor; nameFor = null; startSession(u); return; }
+    if (kind === 'whoami') { const nm = String(val(f, 'name') || '').replace(/\s+/g, ' ').trim(); if (nm.length < 2) { loginErr = 'Type your name'; render(); return; } const ph = String(val(f, 'phone') || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, ''); if (!/^[6-9]\d{9}$/.test(ph)) { loginErr = 'Type your 10-digit mobile number'; render(); return; } try { localStorage.setItem('cw_person', nm.slice(0, 40)); localStorage.setItem('cw_phone', ph); } catch (x) { } loginErr = ''; const u = nameFor; nameFor = null; startSession(u); return; }
     if (kind === 'setup') { doSetup(f); return; }
     if (kind === 'devout') { doDevOut(val(f, 'id')); return; }
     if (kind === 'inew') {
