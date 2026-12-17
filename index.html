@@ -270,7 +270,7 @@ const Logic = (function () {
     return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); });
   }
   function fail(m) { return { ok: false, error: m }; }
-  function newState() { return { production: [], consumption: [], purchase: [], plan: [], sold: [], closing: [], sponge: [], items: [], requests: [], log: [], settings: { foodCostLimit: 30 } }; }
+  function newState() { return { production: [], consumption: [], purchase: [], plan: [], sold: [], closing: [], notice: [], sponge: [], items: [], requests: [], log: [], settings: { foodCostLimit: 30 } }; }
   function visibleShops(u) { return (u.role === 'shop' || u.role === 'sales') ? [u.shop] : SHOPS.slice(); }
   function canAdd(u, shop) {
     if (u.role === 'master') return SHOPS.includes(shop);
@@ -543,8 +543,18 @@ const Logic = (function () {
     if (!u || u.role !== 'master') return 0;
     const cut = onlineCutoff(today), n = s.plan.length;
     s.plan = s.plan.filter(e => !(e.oid && e.date < cut));
-    const gone = n - s.plan.length; if (gone) log(s, u, 'Online orders older than ' + cut + ' deleted: ' + gone + ' lines');
+    const n2 = (s.notice || []).length; s.notice = (s.notice || []).filter(e => e.date >= cut);
+    const gone = n - s.plan.length + n2 - s.notice.length; if (gone) log(s, u, 'Online orders older than ' + cut + ' deleted: ' + gone + ' lines');
     return gone;
+  }
+  // Icing tells its own shop's Sales that something has run out (any item, typed by hand). Not saved in state here: Sync sends it first.
+  function outNote(u, d, today) {
+    if (u.role !== 'shop' && u.role !== 'master') return fail('Only the Icing team can send this');
+    const shop = u.role === 'shop' ? u.shop : d.shop; if (!SHOPS.includes(shop)) return fail('Choose a shop');
+    const text = String(d.text || '').replace(/\s+/g, ' ').trim();
+    if (!text) return fail('Write what has run out');
+    if (text.length > 120) return fail('Keep it short (120 letters at most)');
+    return { ok: true, entry: { id: uid(), date: today, shop: shop, text: text, by: u.name, at: Date.now() } };
   }
   function markOnlineReady(s, u, d, today) {
     const lines = s.plan.filter(e => e.oid && e.oid === d.oid);
@@ -1780,7 +1790,7 @@ const Logic = (function () {
   function monthRange(s) { const d = parse(s); return { from: ymd(new Date(d.getFullYear(), d.getMonth(), 1)), to: ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0)) }; }
   function addMonths(s, n) { const d = parse(s); return ymd(new Date(d.getFullYear(), d.getMonth() + n, 1)); }
 
-  return { editBakeryOrder, deleteBakeryOrder, deleteBakeryDay, SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, frameDiff, frameEdge, liveStep, paperIn, LIVE_PAPER, ONLINE, BENTO_NAMES, onlineOrders, markOnlineReady, onlineCutoff, pruneOnline, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
+  return { editBakeryOrder, deleteBakeryOrder, deleteBakeryDay, SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, frameDiff, frameEdge, liveStep, paperIn, LIVE_PAPER, ONLINE, BENTO_NAMES, onlineOrders, markOnlineReady, onlineCutoff, pruneOnline, outNote, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
 })();
 </script>
 
@@ -1791,7 +1801,7 @@ const Sync = (function () {
   const L = Logic;
   const SB_URL = 'https://oqycumfgylmlyhqfzrok.supabase.co';
   const SB_KEY = 'sb_publishable_Hlfh5w-rbensD8I6sYyh9g_DhnZzb7o';
-  const REC_KINDS = ['production', 'consumption', 'purchase', 'plan', 'sold', 'closing'];
+  const REC_KINDS = ['production', 'consumption', 'purchase', 'plan', 'sold', 'closing', 'notice'];
   const REN = { receivedBy: 'received_by', receivedAt: 'received_at' };
   const REV = { received_by: 'receivedBy', received_at: 'receivedAt' };
   const SKIP = { id: 1, date: 1, shop: 1, by: 1, at: 1, byId: 1 };
@@ -1996,6 +2006,12 @@ const Sync = (function () {
     }
     S = st; snap = ns;
     return st;
+  }
+  // "Run out" note from Icing to Sales: sent straight away on its own, so a refusal never blocks other saving
+  async function noticeSend(e) {
+    const row = recRow('notice', e), r = await sb.from('records').insert(row);
+    if (r.error) throw r.error;
+    S.notice = S.notice || []; upsertIn(S.notice, e); snap.rec.set(e.id, row);
   }
   function upsertIn(arr, e) { const i = arr.findIndex(x => x.id === e.id); if (i >= 0) arr[i] = e; else arr.push(e); }
   // Fallback refresh of the recent days (live updates are the main way; this catches anything missed)
@@ -2288,7 +2304,7 @@ const Sync = (function () {
     const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
     if (sub && sb) await sb.from('push_subs').delete().eq('endpoint', sub.endpoint);
   }
-  return { init, signIn, signOut, deviceBeat, deviceDrop, revokeDevice, removeDevice, deviceId: devId, session: loadMe, loadAll, refresh, push, subscribe, erpLoad, erpSave, scanList, scanListB64, scanFrame, scanWarm, scanSame, erpDelete, boardLoad, boardPeople, boardLogins, boardPersonAdd, boardClaim, boardPersonSet, boardPersonDelete, boardSend, boardUrl, boardDelete, boardSubscribe, boardUnsubscribe, chatLoad, chatSend, chatUrl, chatDelete, chatSubscribe, chatUnsubscribe, pushSave, pushDrop, unsubscribe, setup, staffSql, SLOTS, hooks, pendingCount: () => pending, isDirty: () => dirty, clearDirty: () => { dirty = false; }, state: () => S, _map: { recRow, fromRec, bakRow, fromBak, reqRow, fromReq, rowsOf, stable } };
+  return { noticeSend, init, signIn, signOut, deviceBeat, deviceDrop, revokeDevice, removeDevice, deviceId: devId, session: loadMe, loadAll, refresh, push, subscribe, erpLoad, erpSave, scanList, scanListB64, scanFrame, scanWarm, scanSame, erpDelete, boardLoad, boardPeople, boardLogins, boardPersonAdd, boardClaim, boardPersonSet, boardPersonDelete, boardSend, boardUrl, boardDelete, boardSubscribe, boardUnsubscribe, chatLoad, chatSend, chatUrl, chatDelete, chatSubscribe, chatUnsubscribe, pushSave, pushDrop, unsubscribe, setup, staffSql, SLOTS, hooks, pendingCount: () => pending, isDirty: () => dirty, clearDirty: () => { dirty = false; }, state: () => S, _map: { recRow, fromRec, bakRow, fromBak, reqRow, fromReq, rowsOf, stable } };
 })();
 </script>
 
@@ -2453,6 +2469,17 @@ const Sync = (function () {
     });
     return h + '</div>';
   }
+  // ⚠ Run out: Icing writes what has run out; that shop's Sales sees it at once (today only)
+  function outCard(shops) {
+    const list = (S.notice || []).filter(e => e.date === date && shops.includes(e.shop)).sort((a, b) => b.at - a.at);
+    const canSend = me.role === 'shop' && date === today();
+    if (!list.length && !canSend) return '';
+    let h = '<div class="card"' + (me.role === 'sales' && list.length ? ' style="border:2px solid #C62828"' : '') + '><h4>⚠ Run out (from Icing)</h4>';
+    if (canSend) h += '<form data-form="outnote"><label>What has run out? Sales sees it at once</label><input name="f_text" maxlength="120" placeholder="e.g. Red Velvet base, whipping cream" autocomplete="off"><button class="btn primary" type="submit">⚠ Send to Sales</button></form>';
+    h += list.map(e => '<div class="tot"><div><b>⚠ ' + esc(e.text) + '</b><div class="by">' + fmtTime(e.at) + ' by ' + esc(e.by) + (shops.length > 1 ? ' · ' + esc(e.shop) : '') + '</div></div></div>').join('');
+    return h + '</div>';
+  }
+  let outBusy = false;
   const ONLINE_LATE = 15 * 60000;
   setInterval(function () {
     try { Array.prototype.forEach.call(document.querySelectorAll('[data-since]'), n => { const w = Date.now() - Number(n.dataset.since); n.textContent = minsTxt(Math.max(0, Math.round(w / 60000))); if (w >= ONLINE_LATE && n.parentNode) n.parentNode.className = 'chip badc'; }); } catch (e) { }
@@ -3434,6 +3461,7 @@ const Sync = (function () {
       else if (me.role !== 'bakery' && e.status === 'ready' && i.prevStatus === 'pending' && e.readyBy !== me.name) msg = '🍰 Bakery: ' + (e.type || e.item) + ' is Ready';
       else if (me.role !== 'bakery' && e.status === 'pending' && e.readyQty > 0 && e.readyQty !== i.prevQty && e.readyBy !== me.name) msg = '🍰 Bakery: ' + (e.type || e.item) + ' — ' + fmt(e.readyQty) + ' of ' + fmt(e.ordered) + ' sent, ' + fmt(e.ordered - e.readyQty) + ' pending';
     } else if (i.table === 'records' && i.type === 'INSERT' && e.by !== me.name) {
+      if (i.kind === 'notice' && i.type === 'INSERT' && me.role === 'sales' && e.shop === me.shop) { toast('⚠ Icing: ' + e.text + ' has run out'); loudBell(); return; }
       if (i.kind === 'production' && e.oid && me.role === 'sales') { if (!notifyFor.oids) notifyFor.oids = {}; if (!notifyFor.oids[e.oid]) { notifyFor.oids[e.oid] = 1; toast('🛵 ' + (e.src || 'Online') + ' order is Ready'); loudBell(); } return; }
       if (i.kind === 'production' && e.fromOrder && me.role === 'sales') msg = '✓ Ready: ' + e.item + ' × ' + e.qty;
       else if (i.kind === 'plan' && me.role === 'shop' && e.oid) { if (!notifyFor.oids) notifyFor.oids = {}; if (!notifyFor.oids['n' + e.oid]) { notifyFor.oids['n' + e.oid] = 1; toast('🛵 New ' + (e.src || 'online') + ' order: ' + e.item + ' × ' + e.qty); const w = (e.src || 'Online') + ' order. '; sayLoud(w + w); } return; }
@@ -4312,6 +4340,7 @@ const Sync = (function () {
     const shops = viewShops();
     let h = me.role === 'shop' ? '<div class="note view">Online orders from Sales (Swiggy / Zomato). The timer shows how long the order has waited. Press <b>✓ Ready</b> when the whole order is made; Sales hears it at once.</div>' : viewerNote() + (me.role === 'viewer' ? '' : '<button class="btn primary big" data-act="onlinenew">🛵 Online Order</button>');
     const c = onlineCard(shops);
+    h += outCard(shops);
     return (me.role === 'master' ? onlineReport() : '') + h + (c || '<div class="empty">No online orders for this day.</div>') + onlineRecord(shops);
   }
   function tabHtml() {
@@ -4757,6 +4786,12 @@ const Sync = (function () {
     }
     if (kind === 'bkedit') { r = L.editBakeryOrder(S, me, id, val(f, 'qty')); if (!r.ok) return showErr(r.error); save(); closeSheet(); toast('Order changed'); render(); return; }
     if (kind === 'fix') { r = L.correctReceived(S, me, id, val(f, 'qty')); if (!r.ok) return showErr(r.error); save(); closeSheet(); toast('Corrected'); render(); return; }
+    if (kind === 'outnote') {
+      r = L.outNote(me, { text: val(f, 'text') }, today()); if (!r.ok) { toast(r.error); return; }
+      if (outBusy) return; outBusy = true;
+      Sync.noticeSend(r.entry).then(function () { outBusy = false; toast('⚠ Sent to Sales'); render(); }).catch(function (e) { outBusy = false; toast('⚠ Not sent: ' + (msgOf(e) || 'Could not reach the server')); });
+      return;
+    }
     if (kind === 'fclimit') { r = L.setFoodCostLimit(S, me, val(f, 'limit')); if (!r.ok) return showErr(r.error); save(); toast('Limit saved'); render(); return; }
   });
 
