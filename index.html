@@ -2381,7 +2381,7 @@ const Sync = (function () {
     const pend = me.role === 'master' ? L.pendingRequests(S).length : 0;
     const items = me.role === 'sales' ? [['counter', '📋', 'Counter'], ['online', '🛵', 'Online'], ['production', '🧁', 'Production'], ['bakery', '🍰', 'Bakery'], ['weekly', '🗓', 'Weekly'], ['lists', '📄', 'Lists']]
       : me.role === 'shop' ? [['counter', '📋', 'Counter'], ['online', '🛵', 'Online'], ['production', '🧁', 'Production'], ['consumption', '🧈', 'Used'], ['purchase', '🛒', 'Buy'], ['sponge', '🍰', 'Bakery'], ['closing', '🌙', 'Closing']]
-      : [['production', '🧁', 'Production'], ['consumption', '🧈', 'Used'], ['purchase', '🛒', 'Buy'], ['sponge', '🍰', 'Bakery'], ['lists', '📄', 'Lists'], ['more', '☰', me.role === 'master' ? 'Approvals' : 'More']];
+      : [['production', '🧁', 'Production'], ['consumption', '🧈', 'Used'], ['purchase', '🛒', 'Buy'], ['sponge', '🍰', 'Bakery'], ['lists', '📄', 'Lists']].concat(me.role === 'master' ? [['online', '🛵', 'Online']] : [], [['more', '☰', me.role === 'master' ? 'Approvals' : 'More']]);
     return '<nav><div class="in">' + items.map(i => '<button class="' + (tab === i[0] || (tab === 'weekly' && i[0] === 'purchase') ? 'on' : '') + '" data-act="tab" data-tab="' + i[0] + '"><span class="e">' + i[1] + '</span>' + i[2] + (i[0] === 'more' && pend ? '<span class="badge">' + pend + '</span>' : '') + '</button>').join('') + '</div></nav>';
   }
   function viewerNote() {
@@ -2422,6 +2422,24 @@ const Sync = (function () {
       const avg = rd.length ? Math.round(rd.reduce((a, o) => a + o.mins, 0) / rd.length) : null;
       h += '<details><summary><b>' + esc(fmtShort(d)) + '</b> · ' + list.length + (list.length === 1 ? ' order' : ' orders') + ' (' + Object.keys(cnt).map(k => esc(k) + ' ' + cnt[k]).join(', ') + ')' + (avg != null ? ' · ready in ' + minsTxt(avg) + ' on average' : '') + '</summary>' +
         list.map(o => '<div class="by">' + fmtTime(o.at) + ' · ' + esc(o.src) + (shops.length > 1 ? ' · ' + esc(o.shop) : '') + ' · ' + o.lines.map(onlineLine).join(', ') + ' · ' + (o.ready ? '✓ ready ' + fmtTime(o.readyAt) + ' (' + minsTxt(o.mins) + ')' : 'not ready') + '</div>').join('') + '</details>';
+    });
+    return h + '</div>';
+  }
+  // Master only: daily online report for every shop (Swiggy / Zomato counts and ready time). The day is complete after 10 PM.
+  function onlineReport() {
+    const from = L.addDays(today(), -29), os = L.onlineOrders(S, L.SHOPS, from, today()), td = today();
+    const days = {}; os.forEach(o => { (days[o.date] = days[o.date] || []).push(o); });
+    if (!days[td]) days[td] = [];
+    let h = '<div class="card"><h4>📊 Daily online report — all shops</h4>';
+    Object.keys(days).sort().reverse().forEach(d => {
+      const list = days[d], isT = d === td, rd = list.filter(o => o.ready);
+      const avg = a => a.length ? minsTxt(Math.round(a.reduce((x, o) => x + o.mins, 0) / a.length)) : '–';
+      const rows = L.SHOPS.map(sh => { const m = list.filter(o => o.shop === sh); return '<tr><td>' + esc(sh) + '</td><td class="n">' + m.filter(o => o.src === 'Swiggy').length + '</td><td class="n">' + m.filter(o => o.src === 'Zomato').length + '</td><td class="n"><b>' + m.length + '</b></td><td class="n">' + avg(m.filter(o => o.ready)) + '</td></tr>'; }).join('');
+      const tbl = '<table class="ptab"><tr><td><b>Shop</b></td><td class="n"><b>Swiggy</b></td><td class="n"><b>Zomato</b></td><td class="n"><b>Total</b></td><td class="n"><b>Avg ready</b></td></tr>' + rows +
+        '<tr class="sub"><td>All shops</td><td class="n">' + list.filter(o => o.src === 'Swiggy').length + '</td><td class="n">' + list.filter(o => o.src === 'Zomato').length + '</td><td class="n">' + list.length + '</td><td class="n">' + avg(rd) + '</td></tr></table>' +
+        (list.length - rd.length ? '<div class="by">Not ready: ' + (list.length - rd.length) + '</div>' : '');
+      const lab = isT ? 'Today · ' + (new Date().getHours() >= 22 ? 'full day (after 10 PM)' : 'so far, complete after 10 PM') : fmtShort(d);
+      h += '<details' + (isT ? ' open' : '') + '><summary><b>' + esc(lab) + '</b> · ' + list.length + (list.length === 1 ? ' order' : ' orders') + '</summary>' + tbl + '</details>';
     });
     return h + '</div>';
   }
@@ -4283,7 +4301,7 @@ const Sync = (function () {
     const shops = viewShops();
     let h = me.role === 'shop' ? '<div class="note view">Online orders from Sales (Swiggy / Zomato). The timer shows how long the order has waited. Press <b>✓ Ready</b> when the whole order is made; Sales hears it at once.</div>' : viewerNote() + (me.role === 'viewer' ? '' : '<button class="btn primary big" data-act="onlinenew">🛵 Online Order</button>');
     const c = onlineCard(shops);
-    return h + (c || '<div class="empty">No online orders for this day.</div>') + onlineRecord(shops);
+    return (me.role === 'master' ? onlineReport() : '') + h + (c || '<div class="empty">No online orders for this day.</div>') + onlineRecord(shops);
   }
   function tabHtml() {
     if (me.role === 'bakery') return bakeryHome();
