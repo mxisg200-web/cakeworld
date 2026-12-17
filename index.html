@@ -618,6 +618,35 @@ const Logic = (function () {
     log(s, u, 'Sponge received corrected: ' + o.shop + ' · ' + o.type + ' ' + old + ' → ' + q);
     return { ok: true };
   }
+  // YMR only: fix or remove a Bakery order (sponge or item) — for mistakes
+  function editBakeryOrder(s, u, id, qty) {
+    if (u.role !== 'master') return fail('Only YMR can change a Bakery order');
+    const kind = find(s, 'sponge', id) ? 'sponge' : 'items', o = find(s, kind, id); if (!o) return fail('Order not found');
+    const q = Number(qty);
+    if (kind === 'sponge' ? !(Number.isInteger(q) && q >= 1) : !(q > 0 && isFinite(q))) return fail(kind === 'sponge' ? 'Enter a whole number, 1 or more' : 'Quantity must be greater than 0');
+    const old = o.ordered; if (old === q) return { ok: true };
+    o.ordered = q;
+    if (o.readyQty > 0 && o.readyQty >= q) { o.status = 'ready'; delete o.readyQty; }
+    if (o.lockQty > q) o.lockQty = q;
+    log(s, u, 'Bakery order changed: ' + o.shop + ' · ' + (o.type || o.item) + ' ' + old + ' → ' + q + ' (' + o.forDate + ')');
+    return { ok: true };
+  }
+  function deleteBakeryOrder(s, u, id) {
+    if (u.role !== 'master') return fail('Only YMR can delete a Bakery order');
+    const kind = find(s, 'sponge', id) ? 'sponge' : 'items', o = find(s, kind, id); if (!o) return fail('Order not found');
+    s[kind] = s[kind].filter(x => x.id !== id);
+    log(s, u, 'Bakery order deleted: ' + o.shop + ' · ' + (o.type || o.item) + ' ' + o.ordered + ' (' + o.forDate + ')');
+    return { ok: true };
+  }
+  function deleteBakeryDay(s, u, shop, forDate) {
+    if (u.role !== 'master') return fail('Only YMR can delete a Bakery order');
+    if (!DATE_RE.test(String(forDate || ''))) return fail('Invalid date');
+    const hit = o => o.forDate === forDate && o.shop === shop;
+    const n = s.sponge.filter(hit).length + s.items.filter(hit).length; if (!n) return fail('No orders for this day');
+    s.sponge = s.sponge.filter(o => !hit(o)); s.items = s.items.filter(o => !hit(o));
+    log(s, u, 'Bakery orders deleted: ' + shop + ' · ' + forDate + ' (' + n + (n === 1 ? ' line)' : ' lines)'));
+    return { ok: true, count: n };
+  }
   function spongeStatus(o) {
     if (o.received === null || o.received === undefined) return { state: 'pending', diff: 0 };
     const diff = o.received - o.ordered;
@@ -1685,7 +1714,7 @@ const Logic = (function () {
   function monthRange(s) { const d = parse(s); return { from: ymd(new Date(d.getFullYear(), d.getMonth(), 1)), to: ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0)) }; }
   function addMonths(s, n) { const d = parse(s); return ymd(new Date(d.getFullYear(), d.getMonth() + n, 1)); }
 
-  return { SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, frameDiff, frameEdge, liveStep, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
+  return { editBakeryOrder, deleteBakeryOrder, deleteBakeryDay, SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, frameDiff, frameEdge, liveStep, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
 })();
 </script>
 
@@ -3361,8 +3390,10 @@ const Sync = (function () {
         if (!rows.length) return;
         h += '<div class="subhead">🏪 ' + esc(sh) + '</div>' + rows.map(o => {
           const cnt = hasCount(o) ? '<div class="by">' + (o.type ? 'Icing counted ' : 'Received ') + fmt(o.received) + (o.received !== o.ordered ? ' · ' + (o.received < o.ordered ? fmt(o.ordered - o.received) + ' short' : fmt(o.received - o.ordered) + ' extra') : ' · matches') + '</div>' : '';
-          return '<div class="tot"><div><b>' + esc(o.type || o.item) + '</b> × ' + fmt(o.ordered) + (o.type ? '' : ' ' + esc(o.unit || '')) + '<div class="by">' + (o.type ? 'sponge order' : 'asked') + ' by ' + esc(o.by || '') + '</div>' + cnt + '</div>' + bakeryChip(o) + '</div>';
+          const ym = me.role === 'master' ? '<div style="margin-top:4px"><button class="icon" data-act="bkedit" data-id="' + esc(o.id) + '">✎ Change</button> ' + (hasCount(o) && o.type ? '<button class="icon" data-act="fix" data-id="' + esc(o.id) + '">✎ Count</button> ' : '') + '<button class="icon danger" data-act="bkdel" data-id="' + esc(o.id) + '">🗑 Delete</button></div>' : '';
+          return '<div class="tot"><div><b>' + esc(o.type || o.item) + '</b> × ' + fmt(o.ordered) + (o.type ? '' : ' ' + esc(o.unit || '')) + '<div class="by">' + (o.type ? 'sponge order' : 'asked') + ' by ' + esc(o.by || '') + '</div>' + cnt + ym + '</div>' + bakeryChip(o) + '</div>';
         }).join('');
+        if (me.role === 'master') h += '<button class="btn sec" style="margin:6px 0" data-act="bkdelday" data-shop="' + esc(sh) + '" data-date="' + d + '">🗑 Delete all ' + esc(sh) + ' orders of ' + esc(fmtShort(d)) + '</button>';
       });
       h += '</details>';
     });
@@ -4266,6 +4297,23 @@ const Sync = (function () {
       case 'tpick': tpPick(t.dataset.i, t.dataset.c); break;
       case 'mskip': if (pendingProd) saveTypedProd(pendingProd, e2 => toast(e2)); break;
       case 'mkclear': clearMistake(t.dataset.k, id); break;
+      case 'bkedit': {
+        const o = S.sponge.find(x => x.id === id) || S.items.find(x => x.id === id); if (!o) break;
+        openSheet('Change Bakery order', '<div class="fixed">' + esc(o.shop) + ' · ' + esc(o.type || o.item) + ' · ' + esc(fmtShort(o.forDate)) + '</div><form data-form="bkedit" data-id="' + esc(id) + '"><label>Ordered quantity</label><input type="number" name="f_qty" inputmode="decimal" min="0" step="any" value="' + esc(o.ordered) + '"><div class="err" id="ferr"></div><button class="btn primary">Save</button><button type="button" class="btn sec" data-act="close">Cancel</button></form>');
+        break;
+      }
+      case 'bkdel': {
+        const o = S.sponge.find(x => x.id === id) || S.items.find(x => x.id === id); if (!o) break;
+        openSheet('Delete this order?', '<div class="fixed">' + esc(o.shop) + ' · ' + esc(o.type || o.item) + ' × ' + fmt(o.ordered) + ' · ' + esc(fmtShort(o.forDate)) + '</div><p class="muted">It will be removed for everyone. This cannot be undone.</p><button class="btn bad" data-act="bkdelgo" data-id="' + esc(id) + '">🗑 Yes, delete</button><button type="button" class="btn sec" data-act="close">Cancel</button>');
+        break;
+      }
+      case 'bkdelgo': { const r2 = L.deleteBakeryOrder(S, me, id); closeSheet(); if (!r2.ok) toast('⚠ ' + r2.error); else { save(); toast('Order deleted'); } render(); break; }
+      case 'bkdelday': {
+        const sh = t.dataset.shop, d2 = t.dataset.date, n2 = S.sponge.concat(S.items).filter(o => o.shop === sh && o.forDate === d2).length;
+        openSheet('Delete the whole day?', '<div class="fixed">' + esc(sh) + ' · ' + esc(fmtShort(d2)) + ' · ' + n2 + (n2 === 1 ? ' order' : ' orders') + '</div><p class="muted">All Bakery orders of this shop for this day will be removed for everyone. This cannot be undone.</p><button class="btn bad" data-act="bkdaygo" data-shop="' + esc(sh) + '" data-date="' + esc(d2) + '">🗑 Yes, delete ' + n2 + (n2 === 1 ? ' order' : ' orders') + '</button><button type="button" class="btn sec" data-act="close">Cancel</button>');
+        break;
+      }
+      case 'bkdaygo': { const r2 = L.deleteBakeryDay(S, me, t.dataset.shop, t.dataset.date); closeSheet(); if (!r2.ok) toast('⚠ ' + r2.error); else { save(); toast(r2.count + (r2.count === 1 ? ' order' : ' orders') + ' deleted'); } render(); break; }
       case 'slipmore': { const box = $('#slipRows'); if (box && box.insertAdjacentHTML) { box.insertAdjacentHTML('beforeend', slipRows(slipN, slipN + 4)); } slipN += 4; break; }
       case 'ready': {
         const r = L.orderStatus(S, [t.dataset.shop], date).find(x => x.cake === t.dataset.cake && x.size === t.dataset.size); if (!r) break;
@@ -4492,6 +4540,7 @@ const Sync = (function () {
       if (!r.ok) return showErr(r.error);
       save(); closeSheet(); toast(r.status.state === 'short' ? '⚠ ' + Math.abs(r.status.diff) + ' short' : r.status.state === 'excess' ? '▲ ' + r.status.diff + ' extra' : '✓ Complete'); render(); return;
     }
+    if (kind === 'bkedit') { r = L.editBakeryOrder(S, me, id, val(f, 'qty')); if (!r.ok) return showErr(r.error); save(); closeSheet(); toast('Order changed'); render(); return; }
     if (kind === 'fix') { r = L.correctReceived(S, me, id, val(f, 'qty')); if (!r.ok) return showErr(r.error); save(); closeSheet(); toast('Corrected'); render(); return; }
     if (kind === 'fclimit') { r = L.setFoodCostLimit(S, me, val(f, 'limit')); if (!r.ok) return showErr(r.error); save(); toast('Limit saved'); render(); return; }
   });
