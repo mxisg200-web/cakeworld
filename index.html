@@ -152,6 +152,7 @@ textarea{font-size:15px}
 .pbrand{font-size:12.5px;font-weight:700;color:var(--pri);letter-spacing:.04em;text-transform:uppercase}
 .psec{margin:14px 0 4px;font-size:13px;font-weight:800;color:var(--pri);text-transform:uppercase;letter-spacing:.04em}
 .psec.late{color:var(--warn)}
+.swipe .givebtn{display:none}.swipe.open .givebtn{display:inline-block;background:#E65100;color:#fff;border-color:#E65100}.swipe.open{background:#FFF3E0}.swipe.open .swipehint{display:none}
 .ptab{width:100%;border-collapse:collapse;font-size:15.5px}
 .ptab td{padding:7px 4px;border-bottom:1px solid var(--line);vertical-align:middle}
 .ptab td.n{text-align:right;font-weight:700;white-space:nowrap}
@@ -530,11 +531,13 @@ const Logic = (function () {
   function onlineOrders(s, shops, from, to) {
     const m = new Map();
     s.plan.filter(e => e.oid && shops.includes(e.shop) && e.date >= from && e.date <= to).forEach(e => {
-      if (!m.has(e.oid)) m.set(e.oid, { oid: e.oid, shop: e.shop, src: e.src, date: e.date, at: e.at, by: e.by, lines: [], readyAt: 0, readyBy: '' });
-      const o = m.get(e.oid); o.lines.push(e); if (e.at < o.at) o.at = e.at;
+      if (!m.has(e.oid)) m.set(e.oid, { oid: e.oid, shop: e.shop, src: e.src, date: e.date, at: e.at, by: e.by, lines: [], readyAt: 0, readyBy: '', given: 0, givenBy: '' });
+      const o = m.get(e.oid);
+      if (e.given) { o.given = e.at; o.givenBy = e.by; return; }   // Sales gave it from the counter: Icing must not make it
+      o.lines.push(e); if (e.at < o.at) o.at = e.at;
     });
     s.production.filter(e => e.oid && m.has(e.oid)).forEach(e => { const o = m.get(e.oid); o.made = (o.made || 0) + 1; if (e.at > o.readyAt) { o.readyAt = e.at; o.readyBy = e.by; } });
-    return Array.from(m.values()).map(o => Object.assign(o, { ready: (o.made || 0) >= o.lines.length, mins: o.readyAt && (o.made || 0) >= o.lines.length ? Math.max(0, Math.round((o.readyAt - o.at) / 60000)) : null })).sort((a, b) => b.at - a.at);
+    return Array.from(m.values()).filter(o => o.lines.length).map(o => Object.assign(o, { ready: !o.given && (o.made || 0) >= o.lines.length, mins: o.readyAt && (o.made || 0) >= o.lines.length ? Math.max(0, Math.round((o.readyAt - o.at) / 60000)) : null })).sort((a, b) => b.at - a.at);
   }
   // Online orders are kept one month: from the same date last month (e.g. on 1 March, back to 1 February)
   function onlineCutoff(today) { const p = today.split('-').map(Number); let y = p[0], m = p[1] - 1; if (m < 1) { m = 12; y--; } const last = new Date(y, m, 0).getDate(); return y + '-' + pad(m) + '-' + pad(Math.min(p[2], last)); }
@@ -556,9 +559,23 @@ const Logic = (function () {
     if (text.length > 120) return fail('Keep it short (120 letters at most)');
     return { ok: true, entry: { id: uid(), date: today, shop: shop, text: text, by: u.name, at: Date.now() } };
   }
-  function markOnlineReady(s, u, d, today) {
-    const lines = s.plan.filter(e => e.oid && e.oid === d.oid);
+  // Sales gave an online order from the counter: Icing must not make it (saved as one marker line, nothing else changes)
+  function onlineGiven(s, u, d, today) {
+    const lines = s.plan.filter(e => e.oid && e.oid === d.oid && !e.given);
     if (!lines.length) return fail('This online order was not found');
+    const shop = lines[0].shop;
+    if (u.role !== 'master' && !(u.role === 'sales' && u.shop === shop)) return fail('Only Sales of this shop can do this');
+    if (s.plan.some(e => e.oid === d.oid && e.given)) return fail('Already marked as given from the counter');
+    if (s.production.some(e => e.oid === d.oid)) return fail('Icing has already made this order');
+    const e = { id: uid(), date: lines[0].date, shop: shop, oid: d.oid, src: lines[0].src, given: true, other: true, item: 'Given from counter', qty: 0, by: u.name, at: Date.now() };
+    s.plan.push(e);
+    log(s, u, (e.src || 'Online') + ' order given from the counter: ' + shop + ' (' + e.date + ')');
+    return { ok: true, entry: e };
+  }
+  function markOnlineReady(s, u, d, today) {
+    const lines = s.plan.filter(e => e.oid && e.oid === d.oid && !e.given);
+    if (!lines.length) return fail('This online order was not found');
+    if (s.plan.some(e => e.oid === d.oid && e.given)) return fail('Sales gave this order from the counter. Do not make it');
     const shop = lines[0].shop;
     if (u.role !== 'master' && !(u.role === 'shop' && u.shop === shop)) return fail('Only the Icing team of this shop can mark this');
     const done = new Set(s.production.filter(e => e.oid === d.oid).map(e => e.planId));
@@ -612,7 +629,8 @@ const Logic = (function () {
   function reconcile(s, shops, date) {
     const m = new Map();
     const get = e => { const k = e.cake + '|' + e.size; if (!m.has(k)) m.set(k, { cake: e.cake, size: e.size, item: e.cake + ' (' + e.size + ')', ordered: 0, made: 0, confirmedMade: 0, received: 0 }); return m.get(k); };
-    s.plan.filter(e => !e.model && !e.other && e.date === date && shops.includes(e.shop)).forEach(e => { get(e).ordered += e.qty; });
+    const given = new Set(s.plan.filter(e => e.given).map(e => e.oid));   // online orders given from the counter were never to be made
+    s.plan.filter(e => !e.model && !e.other && e.date === date && shops.includes(e.shop) && !(e.oid && given.has(e.oid))).forEach(e => { get(e).ordered += e.qty; });
     s.production.filter(e => !e.model && !e.other && e.date === date && shops.includes(e.shop)).forEach(e => {
       const r = get(e); r.made += e.qty;
       if (e.received !== undefined && e.received !== null) { r.confirmedMade += e.qty; r.received += e.received; }
@@ -1790,7 +1808,7 @@ const Logic = (function () {
   function monthRange(s) { const d = parse(s); return { from: ymd(new Date(d.getFullYear(), d.getMonth(), 1)), to: ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0)) }; }
   function addMonths(s, n) { const d = parse(s); return ymd(new Date(d.getFullYear(), d.getMonth() + n, 1)); }
 
-  return { editBakeryOrder, deleteBakeryOrder, deleteBakeryDay, SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, frameDiff, frameEdge, liveStep, paperIn, LIVE_PAPER, ONLINE, BENTO_NAMES, onlineOrders, markOnlineReady, onlineCutoff, pruneOnline, outNote, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
+  return { editBakeryOrder, deleteBakeryOrder, deleteBakeryDay, SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, frameDiff, frameEdge, liveStep, paperIn, LIVE_PAPER, ONLINE, BENTO_NAMES, onlineOrders, markOnlineReady, onlineCutoff, pruneOnline, outNote, onlineGiven, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
 })();
 </script>
 
@@ -2433,9 +2451,10 @@ const Sync = (function () {
     const canReady = me.role === 'master' || (me.role === 'shop' && date === today());
     let h = '<div class="mk"><h4>🛵 Online orders (Swiggy / Zomato)</h4>';
     os.forEach(o => {
-      const st = o.ready ? '<span class="chip okc">✓ Ready in ' + minsTxt(o.mins) + ' · ' + fmtTime(o.readyAt) + '</span>' : '<span class="chip ' + (Date.now() - o.at >= ONLINE_LATE ? 'badc' : 'wait') + '">⏱ <span data-since="' + o.at + '">' + minsTxt(Math.max(0, Math.round((Date.now() - o.at) / 60000))) + '</span> waiting</span>';
-      const btn = !o.ready && canReady ? '<br><button class="btn primary" style="padding:9px 14px" data-act="onlineready" data-oid="' + esc(o.oid) + '">✓ Ready</button>' : '';
-      h += '<div class="tot"><div><b>🛵 ' + esc(o.src) + '</b>' + (shops.length > 1 ? ' · ' + esc(o.shop) : '') + '<div class="by">' + o.lines.map(onlineLine).join(' · ') + '</div><div class="by">Ordered ' + fmtTime(o.at) + ' by ' + esc(o.by) + '</div></div><div style="text-align:right">' + st + btn + '</div></div>';
+      const st = o.given ? '<span class="chip grey">🚫 Given from counter · ' + fmtTime(o.given) + '</span>' + (me.role === 'shop' ? '<div class="by"><b>Do not make</b></div>' : '') : o.ready ? '<span class="chip okc">✓ Ready in ' + minsTxt(o.mins) + ' · ' + fmtTime(o.readyAt) + '</span>' : '<span class="chip ' + (Date.now() - o.at >= ONLINE_LATE ? 'badc' : 'wait') + '">⏱ <span data-since="' + o.at + '">' + minsTxt(Math.max(0, Math.round((Date.now() - o.at) / 60000))) + '</span> waiting</span>';
+      const canGive = !o.ready && !o.given && !o.made && date === today() && (me.role === 'master' || (me.role === 'sales' && me.shop === o.shop));
+      const btn = canGive ? '<div class="by swipehint">⇠ swipe ⇢</div><button class="btn givebtn" style="padding:9px 14px" data-act="onlinegiven" data-oid="' + esc(o.oid) + '">Given from Counter</button>' : !o.ready && !o.given && canReady ? '<br><button class="btn primary" style="padding:9px 14px" data-act="onlineready" data-oid="' + esc(o.oid) + '">✓ Ready</button>' : '';
+      h += '<div class="tot' + (canGive ? ' swipe' + (swipeOpen === o.oid ? ' open' : '') + '" data-oid="' + esc(o.oid) : '') + '"><div><b>🛵 ' + esc(o.src) + '</b>' + (shops.length > 1 ? ' · ' + esc(o.shop) : '') + '<div class="by">' + o.lines.map(onlineLine).join(' · ') + '</div><div class="by">Ordered ' + fmtTime(o.at) + ' by ' + esc(o.by) + '</div></div><div style="text-align:right">' + st + btn + '</div></div>';
     });
     return h + '</div>';
   }
@@ -2447,7 +2466,7 @@ const Sync = (function () {
       const list = days[d], cnt = {}, rd = list.filter(o => o.ready); list.forEach(o => { cnt[o.src] = (cnt[o.src] || 0) + 1; });
       const avg = rd.length ? Math.round(rd.reduce((a, o) => a + o.mins, 0) / rd.length) : null;
       h += '<details><summary><b>' + esc(fmtShort(d)) + '</b> · ' + list.length + (list.length === 1 ? ' order' : ' orders') + ' (' + Object.keys(cnt).map(k => esc(k) + ' ' + cnt[k]).join(', ') + ')' + (avg != null ? ' · ready in ' + minsTxt(avg) + ' on average' : '') + '</summary>' +
-        list.map(o => '<div class="by">' + fmtTime(o.at) + ' · ' + esc(o.src) + (shops.length > 1 ? ' · ' + esc(o.shop) : '') + ' · ' + o.lines.map(onlineLine).join(', ') + ' · ' + (o.ready ? '✓ ready ' + fmtTime(o.readyAt) + ' (' + minsTxt(o.mins) + ')' : 'not ready') + '</div>').join('') + '</details>';
+        list.map(o => '<div class="by">' + fmtTime(o.at) + ' · ' + esc(o.src) + (shops.length > 1 ? ' · ' + esc(o.shop) : '') + ' · ' + o.lines.map(onlineLine).join(', ') + ' · ' + (o.given ? 'given from counter' : o.ready ? '✓ ready ' + fmtTime(o.readyAt) + ' (' + minsTxt(o.mins) + ')' : 'not ready') + '</div>').join('') + '</details>';
     });
     return h + '</div>';
   }
@@ -2463,7 +2482,8 @@ const Sync = (function () {
       const rows = L.SHOPS.map(sh => { const m = list.filter(o => o.shop === sh); return '<tr><td>' + esc(sh) + '</td><td class="n">' + m.filter(o => o.src === 'Swiggy').length + '</td><td class="n">' + m.filter(o => o.src === 'Zomato').length + '</td><td class="n"><b>' + m.length + '</b></td><td class="n">' + avg(m.filter(o => o.ready)) + '</td></tr>'; }).join('');
       const tbl = '<table class="ptab"><tr><td><b>Shop</b></td><td class="n"><b>Swiggy</b></td><td class="n"><b>Zomato</b></td><td class="n"><b>Total</b></td><td class="n"><b>Avg ready</b></td></tr>' + rows +
         '<tr class="sub"><td>All shops</td><td class="n">' + list.filter(o => o.src === 'Swiggy').length + '</td><td class="n">' + list.filter(o => o.src === 'Zomato').length + '</td><td class="n">' + list.length + '</td><td class="n">' + avg(rd) + '</td></tr></table>' +
-        (list.length - rd.length ? '<div class="by">Not ready: ' + (list.length - rd.length) + '</div>' : '');
+        (list.filter(o => o.given).length ? '<div class="by">Given from counter: ' + list.filter(o => o.given).length + '</div>' : '') +
+        (list.filter(o => !o.ready && !o.given).length ? '<div class="by">Not ready: ' + list.filter(o => !o.ready && !o.given).length + '</div>' : '');
       const lab = isT ? 'Today · ' + (new Date().getHours() >= 22 ? 'full day (after 10 PM)' : 'so far, complete after 10 PM') : fmtShort(d);
       h += '<details' + (isT ? ' open' : '') + '><summary><b>' + esc(lab) + '</b> · ' + list.length + (list.length === 1 ? ' order' : ' orders') + '</summary>' + tbl + '</details>';
     });
@@ -2479,14 +2499,25 @@ const Sync = (function () {
     h += list.map(e => '<div class="tot"><div><b>⚠ ' + esc(e.text) + '</b><div class="by">' + fmtTime(e.at) + ' by ' + esc(e.by) + (shops.length > 1 ? ' · ' + esc(e.shop) : '') + '</div></div></div>').join('');
     return h + '</div>';
   }
-  let outBusy = false;
+  let outBusy = false, swipeOpen = '';
+  // Sales: swipe an online order left or right to show "Given from Counter"
+  (function () {
+    let sx = 0, sy = 0, el = null;
+    document.addEventListener('touchstart', function (ev) { el = ev.target.closest ? ev.target.closest('.swipe') : null; if (!el) return; sx = ev.touches[0].clientX; sy = ev.touches[0].clientY; }, { passive: true });
+    document.addEventListener('touchend', function (ev) {
+      if (!el) return; const t = ev.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy, me2 = el; el = null;
+      if (Math.abs(dx) < 50 || Math.abs(dy) > 40) return;
+      const oid = me2.dataset.oid; swipeOpen = swipeOpen === oid ? '' : oid;
+      Array.prototype.forEach.call(document.querySelectorAll('.swipe'), n => { n.classList.toggle('open', n.dataset.oid === swipeOpen); });
+    }, { passive: true });
+  })();
   const ONLINE_LATE = 15 * 60000;
   setInterval(function () {
     try { Array.prototype.forEach.call(document.querySelectorAll('[data-since]'), n => { const w = Date.now() - Number(n.dataset.since); n.textContent = minsTxt(Math.max(0, Math.round(w / 60000))); if (w >= ONLINE_LATE && n.parentNode) n.parentNode.className = 'chip badc'; }); } catch (e) { }
     // Icing: an online order still not Ready after 15 minutes is said out loud once ("Order delay")
     try {
       if (!me || me.role !== 'shop' || !S) return;
-      const late = L.onlineOrders(S, viewShops(), today(), today()).filter(o => !o.ready && Date.now() - o.at >= ONLINE_LATE);
+      const late = L.onlineOrders(S, viewShops(), today(), today()).filter(o => !o.ready && !o.given && Date.now() - o.at >= ONLINE_LATE);
       if (!onlineLateSaid.inited) { onlineLateSaid.inited = 1; late.forEach(o => { if (Date.now() - o.at >= ONLINE_LATE + 60000) onlineLateSaid[o.oid] = 1; }); }
       const fresh = late.filter(o => !onlineLateSaid[o.oid]); if (!fresh.length) return;
       fresh.forEach(o => { onlineLateSaid[o.oid] = 1; });
@@ -3464,6 +3495,7 @@ const Sync = (function () {
       if (i.kind === 'notice' && i.type === 'INSERT' && me.role === 'sales' && e.shop === me.shop) { toast('⚠ Icing: ' + e.text + ' has run out'); loudBell(); return; }
       if (i.kind === 'production' && e.oid && me.role === 'sales') { if (!notifyFor.oids) notifyFor.oids = {}; if (!notifyFor.oids[e.oid]) { notifyFor.oids[e.oid] = 1; toast('🛵 ' + (e.src || 'Online') + ' order is Ready'); loudBell(); } return; }
       if (i.kind === 'production' && e.fromOrder && me.role === 'sales') msg = '✓ Ready: ' + e.item + ' × ' + e.qty;
+      else if (i.kind === 'plan' && me.role === 'shop' && e.oid && e.given) { if (e.shop !== me.shop) return; toast('🚫 ' + (e.src || 'Online') + ' order given from counter. Do not make it'); sayLoud((e.src || 'Online') + ' order. Do not make. Given from counter.'); return; }
       else if (i.kind === 'plan' && me.role === 'shop' && e.oid) { if (!notifyFor.oids) notifyFor.oids = {}; if (!notifyFor.oids['n' + e.oid]) { notifyFor.oids['n' + e.oid] = 1; toast('🛵 New ' + (e.src || 'online') + ' order: ' + e.item + ' × ' + e.qty); const w = (e.src || 'Online') + ' order. '; sayLoud(w + w); } return; }
       else if (i.kind === 'plan' && me.role === 'shop') msg = '📋 New order list from Sales: ' + e.item + ' × ' + e.qty;
       else if (i.kind === 'closing' && e.weekly && !e.ack && me.role === 'sales') msg = '🗓 New weekly purchase list: ' + e.text + ' (' + fmtShort(e.forDate) + ')';
@@ -4536,6 +4568,10 @@ const Sync = (function () {
       case 'typednew': typedSheet(kind, t.dataset.src); break;
       case 'onlinenew': onlineSheet(); break;
       case 'onlinesrc': planSheet(t.dataset.src); break;
+      case 'onlinegiven': {
+        swipeOpen = '';
+        const r4 = L.onlineGiven(S, me, { oid: t.dataset.oid }, today()); if (!r4.ok) toast(r4.error); else { save(); toast('✓ Icing is told: do not make it'); } render(); break;
+      }
       case 'onlineready': { const r3 = L.markOnlineReady(S, me, { oid: t.dataset.oid, late: new Date().getHours() >= L.CUTOFF_HOUR }, today()); if (!r3.ok) toast(r3.error); else { save(); toast('✓ Online order Ready — Sales can see it'); } render(); break; }
       case 'tpick': tpPick(t.dataset.i, t.dataset.c); break;
       case 'mskip': if (pendingProd) saveTypedProd(pendingProd, e2 => toast(e2)); break;
