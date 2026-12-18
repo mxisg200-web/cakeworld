@@ -2173,30 +2173,36 @@ const Sync = (function () {
       st.devices = await loadDevices();
       try { st.recipe = await recipeLoad(); } catch (e) { st.recipe = L.rcEmpty(); }
     }
+    if (me && me.role === 'shop') { try { st.recipe = await recipeLoad(); } catch (e) { st.recipe = L.rcEmpty(); } }
     S = st; snap = ns;
     return st;
   }
   // ---- Recipes, cost and margin (Master only): own rows in "records" (kind recipe), saved on their own so a refusal never blocks other saving ----
   const RC_BOOK = L.hashId('cwrecipe|book');
   const rcItemId = name => L.hashId('cwrecipe|item|' + L.rcKey(name));
+  // A cake's photo has its own row (old date, so lists skip it); it is fetched only when someone opens that cake
+  const rcPhotoId = name => L.hashId('cwrecipe|photo|' + L.rcKey(name)), RC_PHOTO_DATE = '1999-01-01', rcPhotos = new Map(), rcPhotoIds = new Map();
+  const rcFull = () => !!(me && me.role === 'master'), rcSees = () => !!(me && (me.role === 'master' || me.role === 'shop'));
   function recipeApply(bk, row, id) {
     bk.ids = bk.ids || {};
     if (!row) { const k = bk.ids[id]; delete bk.ids[id]; if (k === '#book') { bk.ing = {}; bk.pack = { '1 Kg': {}, '500 gm': {} }; } else if (k) delete bk.items[k]; return; }
     const d = row.data || {};
+    if (d.part === 'photo') return;
+    if (row.id === RC_BOOK && !rcFull()) return;
     if (row.id === RC_BOOK) {
       bk.ids[row.id] = '#book'; bk.ing = {}; (d.ing || []).forEach(g => { if (g && g.n) bk.ing[L.rcKey(g.n)] = { n: g.n, u: g.u || 'kg', rs: Number(g.rs) > 0 ? Number(g.rs) : null, pk: Number(g.pk) > 0 ? Number(g.pk) : null }; const h = L.rcHistAdd(g.h, '0000-00-00', null); if (h.length) bk.ing[L.rcKey(g.n)].h = h; });
       bk.pack = { '1 Kg': Object.assign({}, (d.pack || {})['1 Kg']), '500 gm': Object.assign({}, (d.pack || {})['500 gm']) };
       bk.bookAt = Date.parse(row.created_at) || bk.bookAt || 0;
-    } else if (d.name) { const k = L.rcKey(d.name); bk.ids[row.id] = k; bk.items[k] = { name: d.name, type: d.type === 'other' ? 'other' : 'cake', lines: d.lines || [], price: d.price, cost: d.cost, pack: d.pack, by: row.by_name || '', id: row.id }; }
+    } else if (d.name) { const k = L.rcKey(d.name); bk.ids[row.id] = k; bk.items[k] = { name: d.name, type: d.type === 'other' ? 'other' : 'cake', lines: d.lines || [], price: d.price, cost: d.cost, pack: d.pack, by: row.by_name || '', id: row.id }; if (Number(d.photo) > 0) bk.items[k].photo = Number(d.photo); if (!rcFull()) { delete bk.items[k].price; delete bk.items[k].cost; delete bk.items[k].pack; } }
   }
   async function recipeLoad() {
-    const rows = await fetchAll('records', q => q.eq('kind', 'recipe'));
+    const rows = await fetchAll('records', q => rcFull() ? q.eq('kind', 'recipe').gte('date', '2000-01-01') : q.eq('kind', 'recipe').gte('date', '2000-01-01').neq('id', RC_BOOK));
     const bk = L.rcEmpty(); bk.ids = {};
     rows.forEach(r => recipeApply(bk, r, r.id));
     return bk;
   }
-  async function recipeWrite(id, data) {
-    const date = L.ymd(new Date()), by = (me && me.name) || '';
+  async function recipeWrite(id, data, day) {
+    const date = day || L.ymd(new Date()), by = (me && me.name) || '';
     const u = await sb.from('records').update({ data: data, date: date, by_name: by }).eq('id', id).select('id');
     if (u.error) throw u.error;
     if (u.data && u.data.length) return;
@@ -2205,22 +2211,39 @@ const Sync = (function () {
   }
   function bookData(bk) { return { ing: Object.keys(bk.ing).map(k => bk.ing[k]), pack: bk.pack }; }
   // Save one item (and the ingredient list when it changed). Local copy changes only after the server says yes.
-  async function recipeSaveItem(item, oldName, newIng) {
-    const bk = S.recipe, id = rcItemId(item.name);
+  async function recipePhoto(name) {
+    const id = rcPhotoId(name); if (rcPhotos.has(id)) return rcPhotos.get(id);
+    const r = await sb.from('records').select('*').eq('id', id); if (r.error) throw r.error;
+    const row = (r.data || [])[0], img = row && row.data && typeof row.data.img === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(row.data.img) ? row.data.img : '';
+    rcPhotos.set(id, img); rcPhotoIds.set(id, L.rcKey(name)); return img;
+  }
+  // photo: undefined = keep as it is, null = remove, text = new photo (a small jpeg as data URL)
+  async function recipeSaveItem(item, oldName, newIng, photo) {
+    const bk = S.recipe, id = rcItemId(item.name), oldIt = oldName ? bk.items[L.rcKey(oldName)] : bk.items[L.rcKey(item.name)], renamed = !!(oldName && L.rcKey(oldName) !== L.rcKey(item.name));
+    let flag = oldIt && Number(oldIt.photo) > 0 ? oldIt.photo : 0, img = null;
+    if (typeof photo === 'string') img = photo;
+    else if (photo === undefined && flag && renamed) img = await recipePhoto(oldName);
+    if (img) { await recipeWrite(rcPhotoId(item.name), { part: 'photo', name: item.name, img: img }, RC_PHOTO_DATE); rcPhotos.set(rcPhotoId(item.name), img); rcPhotoIds.set(rcPhotoId(item.name), L.rcKey(item.name)); if (typeof photo === 'string') flag = Date.now(); }
+    if (photo === null) flag = 0;
     if (newIng && newIng.length) {
       const next = { ing: Object.assign({}, bk.ing), pack: bk.pack };
       newIng.forEach(g => { next.ing[L.rcKey(g.n)] = g; });
       await recipeWrite(RC_BOOK, bookData(next)); bk.ing = next.ing; bk.ids[RC_BOOK] = '#book';
     }
-    const data = { name: item.name, type: item.type, lines: item.lines }; if (item.type === 'other') { data.price = item.price; data.cost = item.cost; data.pack = item.pack; }
+    const data = { name: item.name, type: item.type, lines: item.lines }; if (item.type === 'other') { data.price = item.price; data.cost = item.cost; data.pack = item.pack; } if (flag) data.photo = flag;
     await recipeWrite(id, data);
     bk.items[L.rcKey(item.name)] = Object.assign({}, data, { id: id, by: (me && me.name) || '' }); bk.ids[id] = L.rcKey(item.name);
-    if (oldName && L.rcKey(oldName) !== L.rcKey(item.name)) await recipeDelete(oldName);
+    if (photo === null && oldIt && oldIt.photo) await recipePhotoDrop(item.name);
+    if (renamed) await recipeDelete(oldName);
+  }
+  async function recipePhotoDrop(name) {
+    const pid = rcPhotoId(name); try { await sb.from('records').delete().eq('id', pid); } catch (e) { } rcPhotos.delete(pid);
   }
   async function recipeDelete(name) {
-    const id = rcItemId(name), r = await sb.from('records').delete().eq('id', id).select('id');
+    const id = rcItemId(name), had = S.recipe.items[L.rcKey(name)] && S.recipe.items[L.rcKey(name)].photo, r = await sb.from('records').delete().eq('id', id).select('id');
     if (r.error) throw r.error;
     delete S.recipe.items[L.rcKey(name)]; delete S.recipe.ids[id];
+    if (had) await recipePhotoDrop(name);
   }
   async function recipeSaveBook(ing, pack) {
     const bk = S.recipe, next = { ing: ing || bk.ing, pack: pack || bk.pack };
@@ -2256,6 +2279,7 @@ const Sync = (function () {
     const se = await sb.from('settings').select('*');
     if (!se.error) (se.data || []).forEach(r => { if (r.key === 'foodCostLimit' && Number(r.value) > 0) { S.settings.foodCostLimit = Number(r.value); snap.limit = Number(r.value); } });
     if (me && me.role === 'master') { S.devices = await loadDevices(); try { S.recipe = await recipeLoad(); } catch (e) { } }
+    if (me && me.role === 'shop') { try { S.recipe = await recipeLoad(); } catch (e) { } }
   }
 
   // ---- saving: compare what the screen has with what the server has, send only the difference ----
@@ -2297,7 +2321,8 @@ const Sync = (function () {
     if (!row || !row.id && table !== 'settings') return;
     const info = { table: table, type: type, entry: null, prevStatus: null };
     if (table === 'records') {
-      if (me && me.role === 'master' && S.recipe && (row.kind === 'recipe' || (type === 'DELETE' && S.recipe.ids && S.recipe.ids[row.id]))) { recipeApply(S.recipe, type === 'DELETE' ? null : row, row.id); info.kind = 'recipe'; return hooks.change && hooks.change(info); }
+      if (rcSees() && S.recipe && (rcPhotoIds.has(row.id) || (row.kind === 'recipe' && row.data && row.data.part === 'photo'))) { rcPhotos.delete(row.id); info.kind = 'recipe'; return hooks.change && hooks.change(info); }
+      if (rcSees() && S.recipe && (row.kind === 'recipe' || (type === 'DELETE' && S.recipe.ids && S.recipe.ids[row.id]))) { recipeApply(S.recipe, type === 'DELETE' ? null : row, row.id); info.kind = 'recipe'; return hooks.change && hooks.change(info); }
       if (type === 'DELETE') { REC_KINDS.forEach(k => { S[k] = S[k].filter(e => e.id !== row.id); }); snap.rec.delete(row.id); }
       else if (REC_KINDS.indexOf(row.kind) >= 0) { const e = fromRec(row); upsertIn(S[row.kind], e); snap.rec.set(e.id, recRow(row.kind, e)); info.entry = e; info.kind = row.kind; }
     } else if (table === 'bakery_requests') {
@@ -2525,7 +2550,7 @@ const Sync = (function () {
     const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
     if (sub && sb) await sb.from('push_subs').delete().eq('endpoint', sub.endpoint);
   }
-  return { recipeSaveItem, recipeDelete, recipeSaveBook, noticeSend, init, signIn, signOut, deviceBeat, deviceDrop, revokeDevice, removeDevice, deviceId: devId, session: loadMe, loadAll, refresh, push, subscribe, erpLoad, erpSave, scanList, scanListB64, scanFrame, scanWarm, scanSame, erpDelete, boardLoad, boardPeople, boardLogins, boardPersonAdd, boardClaim, boardPersonSet, boardPersonDelete, boardSend, boardUrl, boardDelete, boardSubscribe, boardUnsubscribe, chatLoad, chatSend, chatUrl, chatDelete, chatSubscribe, chatUnsubscribe, pushSave, pushDrop, unsubscribe, setup, staffSql, SLOTS, hooks, pendingCount: () => pending, isDirty: () => dirty, clearDirty: () => { dirty = false; }, state: () => S, _map: { recRow, fromRec, bakRow, fromBak, reqRow, fromReq, rowsOf, stable } };
+  return { recipeSaveItem, recipeDelete, recipeSaveBook, recipePhoto, noticeSend, init, signIn, signOut, deviceBeat, deviceDrop, revokeDevice, removeDevice, deviceId: devId, session: loadMe, loadAll, refresh, push, subscribe, erpLoad, erpSave, scanList, scanListB64, scanFrame, scanWarm, scanSame, erpDelete, boardLoad, boardPeople, boardLogins, boardPersonAdd, boardClaim, boardPersonSet, boardPersonDelete, boardSend, boardUrl, boardDelete, boardSubscribe, boardUnsubscribe, chatLoad, chatSend, chatUrl, chatDelete, chatSubscribe, chatUnsubscribe, pushSave, pushDrop, unsubscribe, setup, staffSql, SLOTS, hooks, pendingCount: () => pending, isDirty: () => dirty, clearDirty: () => { dirty = false; }, state: () => S, _map: { recRow, fromRec, bakRow, fromBak, reqRow, fromReq, rowsOf, stable } };
 })();
 </script>
 
@@ -2609,7 +2634,7 @@ const Sync = (function () {
     return '<header><div><div class="who">' + esc(me.name) + '</div><div class="role">' + esc(L.ROLE_LABEL[me.role]) + ' · <span class="sync" id="syncb">' + esc(syncLabel()) + '</span></div></div><div style="display:flex;gap:8px"><button class="ghost" data-act="refresh" aria-label="Refresh">↻</button>' + (me.role === 'shop' ? '<button class="ghost" data-act="tab" data-tab="more" aria-label="More">☰</button>' : '') + '' + (me.role === 'master' ? '<button class="ghost" data-act="ana" aria-label="Analysis">📊</button>' : '') + (canBoard() ? '<button class="ghost" data-act="board" aria-label="Board">📣' + (boardUnread() ? '<span class="dot"></span>' : '') + '</button>' : '') + (canChat() ? '<button class="ghost" data-act="chat" aria-label="Chat">💬' + (chatUnread() ? '<span class="dot"></span>' : '') + '</button>' : '') + '<button class="ghost" data-act="logout">Sign out</button></div></header>';
   }
   function barHtml() {
-    if (me.role === 'bakery' || (me.role === 'sales' && tab === 'bakery') || tab === 'recipe') return '';
+    if (me.role === 'bakery' || (me.role === 'sales' && tab === 'bakery') || tab === 'recipe' || tab === 'rbook') return '';
     const isEntry = tab === 'production' || tab === 'consumption' || tab === 'purchase';
     const em = effMode();
     const monthly = isEntry && em === 'month';
@@ -2629,7 +2654,7 @@ const Sync = (function () {
     if (me.role === 'bakery') return '';
     const pend = me.role === 'master' ? L.pendingRequests(S).length : 0;
     const items = me.role === 'sales' ? [['counter', '📋', 'Counter'], ['online', '🛵', 'Online'], ['production', '🧁', 'Production'], ['bakery', '🍰', 'Bakery'], ['weekly', '🗓', 'Weekly'], ['lists', '📄', 'Lists']]
-      : me.role === 'shop' ? [['counter', '📋', 'Counter'], ['online', '🛵', 'Online'], ['production', '🧁', 'Production'], ['consumption', '🧈', 'Used'], ['purchase', '🛒', 'Buy'], ['sponge', '🍰', 'Bakery'], ['closing', '🌙', 'Closing']]
+      : me.role === 'shop' ? [['counter', '📋', 'Counter'], ['online', '🛵', 'Online'], ['production', '🧁', 'Production'], ['consumption', '🧈', 'Used'], ['purchase', '🛒', 'Buy'], ['sponge', '🍰', 'Bakery'], ['closing', '🌙', 'Closing'], ['rbook', '📖', 'Recipes']]
       : [['production', '🧁', 'Production'], ['consumption', '🧈', 'Used'], ['purchase', '🛒', 'Buy'], ['sponge', '🍰', 'Bakery'], ['lists', '📄', 'Lists']].concat(me.role === 'master' ? [['online', '🛵', 'Online'], ['recipe', '📒', 'Recipe']] : [], [['more', '☰', me.role === 'master' ? 'Approvals' : 'More']]);
     return '<nav><div class="in' + (items.length > 7 ? ' n8' : '') + '">' + items.map(i => '<button class="' + (tab === i[0] || (tab === 'weekly' && i[0] === 'purchase') ? 'on' : '') + '" data-act="tab" data-tab="' + i[0] + '"><span class="e">' + i[1] + '</span>' + i[2] + (i[0] === 'more' && pend ? '<span class="badge">' + pend + '</span>' : '') + '</button>').join('') + '</div></nav>';
   }
@@ -2937,7 +2962,7 @@ const Sync = (function () {
     return '<div class="card sp"><div class="line"><div class="grow" style="flex:1"><b>🔒 ' + esc(o.type) + '</b><div class="muted">' + esc(o.shop) + ' · ordered by ' + esc(o.by) + '</div><div style="margin-top:4px">' + bakeryChip(o) + '</div><div class="nums"><span>Ordered <b>' + o.ordered + '</b></span><span>Received <b>' + (o.received === null ? '—' : o.received) + '</b></span></div></div>' + dotHtml(o) + '</div>' + (act ? '<div class="acts">' + act + '</div>' : '') + '</div>';
   }
   // ---------- Recipes, cost and margin (Master only) ----------
-  let rcView = 'list', rcQ = '', rcPQ = '', rcMon = '', rcShop = 'YMR', rcBusy = false;
+  let rcView = 'list', rcQ = '', rcPQ = '', rcPhoto, rbQ = '', rcMon = '', rcShop = 'YMR', rcBusy = false;
   const rcRs = n => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
   const rcN = n => String(Math.round((Number(n) || 0) * 100) / 100);
   const rcPct = n => (n >= 0 ? '' : '−') + Math.abs(Math.round(n)) + '%';
@@ -2981,6 +3006,32 @@ const Sync = (function () {
     h += '<button class="btn" data-act="rcother" style="width:100%">+ Other item (pastry etc.)</button>';
     return h;
   }
+  // ---------- Recipe Book for Icing: the recipes Master writes, with photo; no prices ----------
+  function rbWho() { let n = ''; try { n = (window.localStorage.getItem('cw_person') || '').trim().slice(0, 40); } catch (e) { } return (me.shop || '') + ' · ' + (n || me.name || '') + ' · ' + L.ymd(new Date()); }
+  // faint name stamp over the Recipe Book, so a screenshot shows whose phone it came from
+  function rbMark() { const t = esc(rbWho()), one = '<span style="display:inline-block;margin:28px 34px;white-space:nowrap">' + t + '</span>'; return '<div class="rb-wm" aria-hidden="true" style="position:absolute;inset:-40%;pointer-events:none;user-select:none;-webkit-user-select:none;transform:rotate(-28deg);opacity:.13;font-size:15px;font-weight:600;line-height:1;overflow:hidden;z-index:5;color:var(--ink)">' + new Array(80).join(one) + '</div>'; }
+  function rbWrap(h) { return '<div class="rb-box" style="position:relative;overflow:hidden">' + h + rbMark() + '</div>'; }
+  function rbQty(q, u, f) { const v = Math.round(Number(q) * f * 10) / 10; return v + ' ' + u; }
+  function rbTab() {
+    const bk = rcBook(), its = Object.keys(bk.items).map(k => bk.items[k]).sort((a, b) => a.name.localeCompare(b.name));
+    let h = '<input id="rbSearch" type="search" placeholder="🔍 Type a cake name" autocomplete="off" value="' + esc(rbQ) + '" style="width:100%;margin-bottom:10px">';
+    const q = rbQ.toLowerCase();
+    h += rbWrap('<div class="card"><h4>📖 Recipe Book (' + its.length + ')</h4>' + (its.length ? its.map(it => '<div class="row rb-row" data-n="' + esc(it.name.toLowerCase()) + '"' + (q && it.name.toLowerCase().indexOf(q) < 0 ? ' style="display:none"' : '') + '><div class="grow"><b>' + esc(it.name) + '</b><div class="muted">' + (it.lines || []).length + ' ingredient' + ((it.lines || []).length === 1 ? '' : 's') + '</div></div><button class="icon" data-act="rbopen" data-name="' + esc(it.name) + '">Open</button></div>').join('') : '<div class="muted">No recipe yet.</div>') + '</div>');
+    return h;
+  }
+  function rbOpen(name) {
+    const it = rcBook().items[L.rcKey(name)]; if (!it) return;
+    const cake = it.type !== 'other', lines = it.lines || [];
+    let h = (it.photo ? '<div id="rbPh"><div class="muted">⏳ Loading photo…</div></div>' : '');
+    if (lines.length) {
+      h += '<table class="rcw" style="width:100%"><thead><tr><th>Ingredient</th>' + (cake ? '<th>1 Kg cake</th><th>½ Kg cake</th>' : '<th>1 piece</th>') + '</tr></thead><tbody>';
+      lines.forEach(l => { h += '<tr><td>' + esc(l.n) + '</td>' + (cake ? '<td>' + esc(rbQty(l.q, l.u, 1)) + '</td><td>' + esc(rbQty(l.q, l.u, 0.5)) + '</td>' : '<td>' + esc(rbQty(l.q, l.u, 1)) + '</td>') + '</tr>'; });
+      h += '</tbody></table>';
+    } else h += '<div class="muted">No ingredients written.</div>';
+    h = rbWrap(h) + '<button type="button" class="btn sec" data-act="close">Close</button>';
+    openSheet(esc(it.name), h);
+    if (it.photo) Sync.recipePhoto(it.name).then(function (u) { const b = document.getElementById('rbPh'); if (b) b.innerHTML = u ? '<img src="' + esc(u) + '" alt="" style="width:100%;max-height:320px;object-fit:contain;border-radius:10px;margin-bottom:8px">' : ''; }).catch(function () { const b = document.getElementById('rbPh'); if (b) b.innerHTML = ''; });
+  }
   function rcForm(name, type) {
     const bk = rcBook(), it = name ? bk.items[L.rcKey(name)] : null, other = type === 'other' || (it && it.type === 'other');
     const lines = it ? it.lines || [] : [], n = Math.max(lines.length + 3, other ? 4 : 8);
@@ -2995,13 +3046,40 @@ const Sync = (function () {
     } else {
       h += '<div class="fixed">' + esc(name) + ' · for one 1 Kg cake</div><p class="muted">Write each ingredient and how much goes in one 1 Kg cake. ½ Kg is worked out by itself.</p>';
     }
+    h += '<div class="rcph"><label>Photo for the Icing Recipe Book (optional)</label><div id="rcPhPrev">' + (it && it.photo ? '<div class="muted">⏳ Loading photo…</div>' : '') + '</div><input type="file" id="rcPhFile" accept="image/*" style="display:none"><div class="two"><button type="button" class="btn sec" data-act="rcphpick" id="rcPhPick">📷 ' + (it && it.photo ? 'Change photo' : 'Add photo') + '</button><button type="button" class="btn sec" data-act="rcphdel" id="rcPhDel"' + (it && it.photo ? '' : ' style="display:none"') + '>Remove photo</button></div></div>';
     h += '<div id="rcLines">';
     for (let i = 0; i < n; i++) h += rcRowHtml(lines[i], bk);
     h += '</div><button type="button" class="btn sec" data-act="rcmore">+ More rows</button>';
     h += '<div class="err" id="ferr"></div><button class="btn primary">Save</button>';
     if (it) h += '<button type="button" class="btn sec" data-act="rcdel" data-name="' + esc(it.name) + '" style="color:#C0392B">Delete this recipe</button>';
     h += '<button type="button" class="btn sec" data-act="close">Cancel</button></form>';
+    rcPhoto = undefined;
     openSheet(other ? (it ? 'Change item' : 'Other item') : (it ? 'Change recipe' : 'Add recipe'), h);
+    if (it && it.photo) Sync.recipePhoto(it.name).then(function (u) { if (rcPhoto === undefined) rcPhShow(u); }).catch(function () { rcPhShow(''); });
+  }
+  function rcPhShow(u) {
+    const b = document.getElementById('rcPhPrev'); if (b) b.innerHTML = u ? '<img src="' + esc(u) + '" alt="" style="width:100%;max-height:260px;object-fit:contain;border-radius:10px;margin:4px 0">' : '';
+    const d = document.getElementById('rcPhDel'), pk = document.getElementById('rcPhPick'); if (d) d.style.display = u ? '' : 'none'; if (pk) pk.textContent = u ? '📷 Change photo' : '📷 Add photo';
+  }
+  // Make a phone photo small enough to keep: at most 900 px, jpeg
+  function rcShrink(file) {
+    return new Promise(function (res, rej) {
+      try {
+        const img = new Image(), url = URL.createObjectURL(file);
+        img.onload = function () {
+          let side = 900, q = 0.7, out = '';
+          for (let i = 0; i < 4; i++) {
+            const k = Math.min(1, side / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+            const x = c.getContext && c.getContext('2d'); if (!x) break;
+            x.drawImage(img, 0, 0, c.width, c.height); out = c.toDataURL('image/jpeg', q);
+            if (out.length < 350000) break; side = Math.round(side * 0.8); q = Math.max(0.5, q - 0.1);
+          }
+          URL.revokeObjectURL(url);
+          if (!/^data:image\/jpeg;base64,/.test(out) || out.length > 600000) rej(new Error('Could not read the photo')); else res(out);
+        };
+        img.onerror = function () { rej(new Error('Could not read the photo')); }; img.src = url;
+      } catch (e) { rej(e); }
+    });
   }
   function rcRowHtml(l, bk) {
     l = l || {}; const g = l.n ? bk.ing[L.rcKey(l.n)] : null, u = l.u || (g ? (g.u === 'ltr' ? 'ml' : g.u === 'pcs' ? 'pcs' : 'g') : 'g');
@@ -3020,7 +3098,7 @@ const Sync = (function () {
       if (type === 'other' && L.rcKey(r.item.name) !== L.rcKey(old) && bk.items[L.rcKey(r.item.name)]) return err(r.item.name + ' already has a recipe');
       const newIng = Object.keys(r.units).filter(k => !bk.ing[k]).map(k => ({ n: r.item.lines.find(l => L.rcKey(l.n) === k).n, u: r.units[k], rs: null, pk: null }));
       rcBusy = true; err('⏳ Saving…');
-      Sync.recipeSaveItem(r.item, old, newIng).then(done(newIng.length ? '✓ Saved. Add the price of ' + newIng.length + ' new ingredient' + (newIng.length > 1 ? 's' : '') + ' in Prices' : '✓ Saved', true), bad());
+      Sync.recipeSaveItem(r.item, old, newIng, rcPhoto).then(done(newIng.length ? '✓ Saved. Add the price of ' + newIng.length + ' new ingredient' + (newIng.length > 1 ? 's' : '') + ' in Prices' : '✓ Saved', true), bad());
       return;
     }
     if (kind === 'rcprices') {
@@ -3631,6 +3709,13 @@ const Sync = (function () {
     if (board.rec) { const s = Math.floor((Date.now() - board.rec.t0) / 1000); b.textContent = '⏹ Send ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); b.className = 'rec'; if (c) c.style.display = ''; }
     else { b.textContent = '🎤'; b.className = ''; if (c) c.style.display = 'none'; }
   }
+  document.addEventListener('change', function (ev) {
+    const t = ev.target; if (!t || t.id !== 'rcPhFile') return;
+    const f = t.files && t.files[0]; if (!f) return;
+    const b = document.getElementById('rcPhPrev'); if (b) b.innerHTML = '<div class="muted">⏳ Reading photo…</div>';
+    rcShrink(f).then(function (u) { rcPhoto = u; rcPhShow(u); }).catch(function (e) { rcPhShow(''); const er = $('#ferr'); if (er) er.textContent = '⚠ ' + msgOf(e); });
+    try { t.value = ''; } catch (e) { }
+  });
   document.addEventListener('change', function (ev) {
     const t = ev.target; if (!t || t.id !== 'boardPhoto') return;
     const f = t.files && t.files[0]; if (!f) return;
@@ -4769,6 +4854,7 @@ const Sync = (function () {
     if (me.role === 'sales' && ['counter', 'online', 'production', 'bakery', 'weekly', 'lists'].indexOf(tab) < 0) tab = 'counter';
     if (tab === 'online' && ['master', 'sales', 'shop'].indexOf(me.role) < 0) tab = 'production';
     if (tab === 'recipe') { if (me.role === 'master') return rcTab(); tab = 'production'; }
+    if (tab === 'rbook') { if (me.role === 'shop') return rbTab(); tab = 'production'; }
     return tab === 'counter' ? counterTab() : tab === 'online' ? onlineTab() : tab === 'weekly' ? weeklyTab() : tab === 'bakery' ? salesBakery() : tab === 'lists' ? listsTab() : tab === 'closing' ? closingTab() : tab === 'sponge' ? spongeTab() : tab === 'more' ? moreTab() : entriesTab(tab);
   }
 
@@ -4941,6 +5027,9 @@ const Sync = (function () {
       case 'rcview': rcView = t.dataset.v; render(); break;
       case 'rcedit': rcForm(t.dataset.name, t.dataset.type || 'cake'); break;
       case 'rcother': rcForm('', 'other'); break;
+      case 'rcphpick': { const fi = document.getElementById('rcPhFile'); if (fi) fi.click(); break; }
+      case 'rcphdel': { rcPhoto = null; rcPhShow(''); break; }
+      case 'rbopen': rbOpen(t.dataset.name); break;
       case 'rcmore': { const box = document.getElementById('rcLines'); if (box) for (let i = 0; i < 4; i++) box.insertAdjacentHTML('beforeend', rcRowHtml(null, rcBook())); break; }
       case 'rcshop': rcShop = t.dataset.shop; render(); break;
       case 'rcmprev': case 'rcmnext': { if (!rcMon) rcMon = today().slice(0, 8) + '01'; rcMon = L.addMonths(rcMon, act === 'rcmprev' ? -1 : 1).slice(0, 8) + '01'; render(); break; }
@@ -5065,7 +5154,7 @@ const Sync = (function () {
   });
 
   document.addEventListener('input', function (ev) {
-    { const r0 = ev.target; if (r0 && r0.id === 'rcPSearch') { rcPQ = String(r0.value || '').trim(); const q = rcPQ.toLowerCase(); Array.prototype.forEach.call(document.querySelectorAll('.rc-prow'), n => { n.style.display = (!q || (n.getAttribute('data-n') || '').indexOf(q) >= 0) ? '' : 'none'; }); return; } if (r0 && r0.id === 'rcSearch') { rcQ = String(r0.value || '').trim(); const q = rcQ.toLowerCase(); Array.prototype.forEach.call(document.querySelectorAll('.rc-row'), n => { n.style.display = (!q || (n.getAttribute('data-n') || '').indexOf(q) >= 0) ? '' : 'none'; }); return; } }
+    { const r0 = ev.target; if (r0 && r0.id === 'rbSearch') { rbQ = String(r0.value || '').trim(); const q = rbQ.toLowerCase(); Array.prototype.forEach.call(document.querySelectorAll('.rb-row'), n => { n.style.display = (!q || (n.getAttribute('data-n') || '').indexOf(q) >= 0) ? '' : 'none'; }); return; } if (r0 && r0.id === 'rcPSearch') { rcPQ = String(r0.value || '').trim(); const q = rcPQ.toLowerCase(); Array.prototype.forEach.call(document.querySelectorAll('.rc-prow'), n => { n.style.display = (!q || (n.getAttribute('data-n') || '').indexOf(q) >= 0) ? '' : 'none'; }); return; } if (r0 && r0.id === 'rcSearch') { rcQ = String(r0.value || '').trim(); const q = rcQ.toLowerCase(); Array.prototype.forEach.call(document.querySelectorAll('.rc-row'), n => { n.style.display = (!q || (n.getAttribute('data-n') || '').indexOf(q) >= 0) ? '' : 'none'; }); return; } }
     { const w0 = ev.target; if (w0 && w0.form && w0.form.dataset && w0.form.dataset.form === 'wsheet') wsSaveDraft(w0.form); }
     { const w = ev.target; if (w && w.id === 'wsSearch') { const q = String(w.value || '').trim().toLowerCase(); try { Array.prototype.forEach.call(document.querySelectorAll('#wsRows .ws-row'), n => { n.style.display = (!q || (n.getAttribute('data-n') || '').indexOf(q) >= 0) ? '' : 'none'; }); } catch (e) { } return; } }
     const t = ev.target; if (!t || !t.dataset) return;
