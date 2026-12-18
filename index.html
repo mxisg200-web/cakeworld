@@ -1994,9 +1994,18 @@ const Logic = (function () {
   function modelSort(list) { return list.slice().sort((a, b) => ((a.status === 'ready') - (b.status === 'ready')) || (modelDue(a) - modelDue(b))); }
   // a Ready order goes after midnight of the day it was made Ready
   function modelGone(o, today) { return o.status === 'ready' && !!o.readyDay && o.readyDay < today; }
+  // Ready on a model order puts that cake into the shop's production for the day, once (the order id is kept on the line)
+  function modelToProduction(s, u, o, today) {
+    if (!o || !o.id) return fail('This order was not found');
+    if (s.production.some(e => e.mid === o.id)) return { ok: true, dup: true };
+    const r = addEntry(s, u, 'production', { shop: o.shop, date: today, item: o.flavour, model: true, weight: o.kg, qty: 1, unit: 'pcs' }, today);
+    if (!r.ok) return r;
+    r.entry.mid = o.id; if (Number(o.charge) > 0) r.entry.charge = Number(o.charge);
+    return r;
+  }
   function modelForShop(list, shops, today) { return modelSort(list.filter(o => shops.indexOf(o.shop) >= 0 && !modelGone(o, today))); }
   function rcExtra(use, bought) { return use > 0 && bought > 0 ? (bought - use) / use * 100 : null; }
-  return { MODEL_DAYS, MODEL_PHOTOS, modelPrice, modelCheck, modelDue, modelSort, modelGone, modelForShop, RC_SIZE, RC_PACK, rcHistAdd, rcPriceAt, rcChange, rcKey, rcBaseUnit, rcEmpty, rcPackCost, rcIngCost, rcCost, rcCheck, rcFor, rcMonth, rcExtra, editBakeryOrder, deleteBakeryOrder, deleteBakeryDay, SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, frameDiff, frameEdge, liveStep, paperIn, LIVE_PAPER, ONLINE, BENTO_NAMES, onlineOrders, markOnlineReady, onlineCutoff, pruneOnline, outNote, onlineGiven, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
+  return { MODEL_DAYS, MODEL_PHOTOS, modelToProduction, modelPrice, modelCheck, modelDue, modelSort, modelGone, modelForShop, RC_SIZE, RC_PACK, rcHistAdd, rcPriceAt, rcChange, rcKey, rcBaseUnit, rcEmpty, rcPackCost, rcIngCost, rcCost, rcCheck, rcFor, rcMonth, rcExtra, editBakeryOrder, deleteBakeryOrder, deleteBakeryDay, SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, frameDiff, frameEdge, liveStep, paperIn, LIVE_PAPER, ONLINE, BENTO_NAMES, onlineOrders, markOnlineReady, onlineCutoff, pruneOnline, outNote, onlineGiven, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
 })();
 </script>
 
@@ -3350,7 +3359,12 @@ const Sync = (function () {
     else if (act === 'mostart' || act === 'moready') {
       if (moBusy) return; moBusy = true; t.disabled = true;
       let who = ''; try { who = (window.localStorage.getItem('cw_person') || '').trim(); } catch (e) { }
-      Sync.modelSet(id, act === 'moready' ? 'ready' : 'started', who || me.name).then(function () { moBusy = false; toast(act === 'moready' ? '✓ Ready. Sales can see it' : '🔨 Started'); render(); }, function (e) { moBusy = false; t.disabled = false; toast('⚠ ' + msgOf(e)); });
+      Sync.modelSet(id, act === 'moready' ? 'ready' : 'started', who || me.name).then(function (o) {
+        moBusy = false;
+        if (act === 'moready') { const r = L.modelToProduction(S, me, o, today()); if (r.ok && !r.dup) save(); toast(r.ok ? '✓ Ready. Added to Production · Sales can see it' : '✓ Ready · ⚠ Not added to Production: ' + r.error); }
+        else toast('🔨 Started');
+        render();
+      }, function (e) { moBusy = false; t.disabled = false; toast('⚠ ' + msgOf(e)); });
     }
     else if (act === 'model_del') {
       const o = moList().find(x => x.id === id); if (!o) return;
