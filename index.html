@@ -1815,7 +1815,7 @@ const Logic = (function () {
 
   // ===== Recipes, cost and margin (Master only). A cake with no recipe is left out of these numbers; nothing else changes. =====
   const RC_SIZE = { '1 Kg': 1, '500 gm': 0.5 };
-  const RC_PACK = ['Box', 'Knife', 'Candle', 'Other'];
+  const RC_PACK = ['Box', 'Knife', 'Other'];
   function rcKey(n) { return String(n == null ? '' : n).trim().replace(/\s+/g, ' ').toLowerCase(); }
   function rcBaseUnit(u) { return u === 'g' ? 'kg' : u === 'ml' ? 'ltr' : 'pcs'; }
   function rcEmpty() { return { ing: {}, pack: { '1 Kg': {}, '500 gm': {} }, items: {}, ids: {}, bookAt: 0 }; }
@@ -2903,7 +2903,7 @@ const Sync = (function () {
     return '<div class="card sp"><div class="line"><div class="grow" style="flex:1"><b>🔒 ' + esc(o.type) + '</b><div class="muted">' + esc(o.shop) + ' · ordered by ' + esc(o.by) + '</div><div style="margin-top:4px">' + bakeryChip(o) + '</div><div class="nums"><span>Ordered <b>' + o.ordered + '</b></span><span>Received <b>' + (o.received === null ? '—' : o.received) + '</b></span></div></div>' + dotHtml(o) + '</div>' + (act ? '<div class="acts">' + act + '</div>' : '') + '</div>';
   }
   // ---------- Recipes, cost and margin (Master only) ----------
-  let rcView = 'list', rcQ = '', rcMon = '', rcShop = 'YMR', rcBusy = false;
+  let rcView = 'list', rcQ = '', rcPQ = '', rcMon = '', rcShop = 'YMR', rcBusy = false;
   const rcRs = n => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
   const rcN = n => String(Math.round((Number(n) || 0) * 100) / 100);
   const rcPct = n => (n >= 0 ? '' : '−') + Math.abs(Math.round(n)) + '%';
@@ -2981,11 +2981,14 @@ const Sync = (function () {
     }
     if (kind === 'rcprices') {
       const ing = Object.assign({}, bk.ing);
+      const used = {}; Object.keys(bk.items).forEach(x => (bk.items[x].lines || []).forEach(l => { used[L.rcKey(l.n)] = 1; }));
       for (let i = 0; f.elements['f_k' + i]; i++) {
-        const k = f.elements['f_k' + i].value, g = ing[k]; if (!g) continue;
-        const rs = String(val(f, 'rs' + i)).trim(), pk = String(val(f, 'pk' + i)).trim();
-        if ((rs !== '' && !(Number(rs) >= 0)) || (pk !== '' && !(Number(pk) >= 0))) return err('Check the numbers for ' + g.n);
-        ing[k] = Object.assign({}, g, { rs: Number(rs) > 0 ? Number(rs) : null, pk: Number(pk) > 0 ? Number(pk) : null });
+        const k = f.elements['f_k' + i].value, nm = f.elements['f_n' + i] ? f.elements['f_n' + i].value : '', g = ing[k] || (nm ? { n: nm, u: 'kg', rs: null, pk: null } : null); if (!g) continue;
+        const rs = String(val(f, 'rs' + i)).trim(), pk = String(val(f, 'pk' + i)).trim(), us = f.elements['f_u' + i] ? f.elements['f_u' + i].value : '';
+        if ((rs !== '' && (!(Number(rs) >= 0) || !isFinite(Number(rs)))) || (pk !== '' && (!(Number(pk) >= 0) || !isFinite(Number(pk))))) return err('Check the numbers for ' + g.n);
+        const u = !used[k] && ['kg', 'ltr', 'pcs'].indexOf(us) >= 0 ? us : g.u, nrs = Number(rs) > 0 ? Number(rs) : null, npk = u !== 'pcs' && Number(pk) > 0 ? Number(pk) : null;
+        if (!ing[k] && !nrs && !npk) continue; // a weekly item with nothing written stays out
+        ing[k] = Object.assign({}, g, { u: u, rs: nrs, pk: npk });
       }
       rcBusy = true; err('⏳ Saving…');
       Sync.recipeSaveBook(ing, null).then(done('✓ Prices saved. All costs are updated'), bad());
@@ -3001,17 +3004,21 @@ const Sync = (function () {
     Sync.recipeSaveBook(null, pack).then(done('✓ Packing saved'), bad('ferr2'));
   }
   function rcPrices(bk) {
-    const ks = Object.keys(bk.ing).sort((a, b) => bk.ing[a].n.localeCompare(bk.ing[b].n));
-    let h = '<div class="card"><h4>Ingredient prices (' + ks.length + ')</h4>';
-    if (!ks.length) h += '<div class="muted">Ingredients show here after you add a recipe.</div>';
-    else {
-      h += '<p class="muted">Change a price here and every cake’s cost changes by itself.</p><form data-form="rcprices">';
-      ks.forEach((k, i) => {
-        const g = bk.ing[k];
-        h += '<div class="rcp"><input type="hidden" name="f_k' + i + '" value="' + esc(k) + '"><b>' + esc(g.n) + '</b>' + (Number(g.rs) > 0 ? '' : ' <span style="color:#b45309">⚠ price not set</span>') + '<div class="two"><div><label>₹ for 1 ' + esc(g.u) + '</label><input name="f_rs' + i + '" type="number" inputmode="decimal" min="0" step="any" value="' + esc(g.rs || '') + '"></div>' + (g.u === 'pcs' ? '<div></div>' : '<div><label>1 pkt / bottle / tin = ? ' + esc(g.u) + '</label><input name="f_pk' + i + '" type="number" inputmode="decimal" min="0" step="any" value="' + esc(g.pk || '') + '"></div>') + '</div></div>';
-      });
-      h += '<p class="muted">“1 pkt = ? kg” is only needed when the shop buys it in packets or bottles, so the monthly use can count what was bought.</p><div class="err" id="ferr"></div><button class="btn primary">Save prices</button></form>';
-    }
+    // Ingredients already used in recipes, then every item of the weekly purchase list that has no price yet
+    const used = {}; Object.keys(bk.items).forEach(k => (bk.items[k].lines || []).forEach(l => { used[L.rcKey(l.n)] = 1; }));
+    const rows = Object.keys(bk.ing).map(k => ({ k: k, g: bk.ing[k] })), have = {}; rows.forEach(r => { have[r.k] = 1; });
+    L.WEEKLY_PRODUCTS.forEach(w => { const k = L.rcKey(w); if (have[k]) return; have[k] = 1; const bu = L.WEEKLY_UNITS[w]; rows.push({ k: k, g: { n: w, u: bu === 'kg' ? 'kg' : bu === 'pcs' || bu === 'box' ? 'pcs' : 'kg', rs: null, pk: null }, fresh: true }); });
+    rows.sort((a, b) => a.g.n.localeCompare(b.g.n));
+    const q = rcPQ.toLowerCase(), set = rows.filter(r => Number(r.g.rs) > 0).length;
+    let h = '<div class="card"><h4>Ingredient prices (' + set + ' of ' + rows.length + ' set)</h4>';
+    h += '<p class="muted">Every item of the weekly purchase list is here. Write its price once. Change a price here and every cake’s cost changes by itself.</p>';
+    h += '<input id="rcPSearch" type="search" placeholder="🔍 Type an item name" autocomplete="off" value="' + esc(rcPQ) + '" style="width:100%;margin-bottom:10px"><form data-form="rcprices">';
+    rows.forEach((r, i) => {
+      const g = r.g, lock = !!used[r.k], un = g.u === 'ltr' ? 'ltr' : g.u === 'pcs' ? 'pc' : 'kg';
+      h += '<div class="rcp rc-prow" data-n="' + esc(g.n.toLowerCase()) + '"' + (q && g.n.toLowerCase().indexOf(q) < 0 ? ' style="display:none"' : '') + '><input type="hidden" name="f_k' + i + '" value="' + esc(r.k) + '">' + (r.fresh ? '<input type="hidden" name="f_n' + i + '" value="' + esc(g.n) + '">' : '') + '<b>' + esc(g.n) + '</b>' + (Number(g.rs) > 0 ? '' : ' <span style="color:#b45309">⚠ price not set</span>');
+      h += '<div class="two">' + (lock ? '' : '<div><label>Counted in</label><select name="f_u' + i + '" data-rcpu="1">' + [['kg', 'kg'], ['ltr', 'ltr'], ['pcs', 'pcs']].map(x => '<option value="' + x[0] + '"' + (x[0] === g.u ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></div>') + '<div><label data-rcl="rs">₹ for 1 ' + esc(un) + '</label><input name="f_rs' + i + '" type="number" inputmode="decimal" min="0" step="any" value="' + esc(g.rs || '') + '"></div><div' + (g.u === 'pcs' ? ' style="display:none"' : '') + ' data-rcpk="1"><label data-rcl="pk">1 pkt / bottle / tin = ? ' + esc(un) + '</label><input name="f_pk' + i + '" type="number" inputmode="decimal" min="0" step="any" value="' + esc(g.pk || '') + '"></div></div></div>';
+    });
+    h += '<p class="muted">“1 pkt = ? kg” is only needed when the shop buys it in packets or bottles, so the monthly use can count what was bought.</p><div class="err" id="ferr"></div><button class="btn primary">Save prices</button></form>';
     h += '</div><div class="card"><h4>Packing cost for each cake</h4><form data-form="rcpack">';
     ['1 Kg', '500 gm'].forEach((z, j) => {
       const p = bk.pack[z] || {};
@@ -5006,11 +5013,12 @@ const Sync = (function () {
     if (t.id === 'datePick' && /^\d{4}-\d{2}-\d{2}$/.test(t.value)) { date = t.value; render(); }
     else if (t.id === 'cakeSel' || t.id === 'sizeSel') updatePrice();
     else if (t.name === 'f_ptype') togglePtype(t.value);
+    else if (t.dataset && t.dataset.rcpu !== undefined) { const row = t.closest('.rcp'), un = t.value === 'ltr' ? 'ltr' : t.value === 'pcs' ? 'pc' : 'kg'; if (row) { const a = row.querySelector('[data-rcl="rs"]'), b = row.querySelector('[data-rcl="pk"]'), pkd = row.querySelector('[data-rcpk]'); if (a) a.textContent = '₹ for 1 ' + un; if (b) b.textContent = '1 pkt / bottle / tin = ? ' + un; if (pkd) pkd.style.display = t.value === 'pcs' ? 'none' : ''; } }
     else if (t.dataset && t.dataset.rcn !== undefined) { const g = rcBook().ing[L.rcKey(t.value)], sel = t.parentNode && t.parentNode.querySelector('[data-rcu]'); if (g && sel) sel.value = g.u === 'ltr' ? 'ml' : g.u === 'pcs' ? 'pcs' : 'g'; }
   });
 
   document.addEventListener('input', function (ev) {
-    { const r0 = ev.target; if (r0 && r0.id === 'rcSearch') { rcQ = String(r0.value || '').trim(); const q = rcQ.toLowerCase(); Array.prototype.forEach.call(document.querySelectorAll('.rc-row'), n => { n.style.display = (!q || (n.getAttribute('data-n') || '').indexOf(q) >= 0) ? '' : 'none'; }); return; } }
+    { const r0 = ev.target; if (r0 && r0.id === 'rcPSearch') { rcPQ = String(r0.value || '').trim(); const q = rcPQ.toLowerCase(); Array.prototype.forEach.call(document.querySelectorAll('.rc-prow'), n => { n.style.display = (!q || (n.getAttribute('data-n') || '').indexOf(q) >= 0) ? '' : 'none'; }); return; } if (r0 && r0.id === 'rcSearch') { rcQ = String(r0.value || '').trim(); const q = rcQ.toLowerCase(); Array.prototype.forEach.call(document.querySelectorAll('.rc-row'), n => { n.style.display = (!q || (n.getAttribute('data-n') || '').indexOf(q) >= 0) ? '' : 'none'; }); return; } }
     { const w0 = ev.target; if (w0 && w0.form && w0.form.dataset && w0.form.dataset.form === 'wsheet') wsSaveDraft(w0.form); }
     { const w = ev.target; if (w && w.id === 'wsSearch') { const q = String(w.value || '').trim().toLowerCase(); try { Array.prototype.forEach.call(document.querySelectorAll('#wsRows .ws-row'), n => { n.style.display = (!q || (n.getAttribute('data-n') || '').indexOf(q) >= 0) ? '' : 'none'; }); } catch (e) { } return; } }
     const t = ev.target; if (!t || !t.dataset) return;
