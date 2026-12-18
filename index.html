@@ -2281,6 +2281,23 @@ const Sync = (function () {
     S.model = (S.model || []).filter(x => x.id !== o.id);
     return !!(r.data && r.data.length);
   }
+  // Sales of the same shop only: move an open order to another date / time (before Ready)
+  async function modelRedate(id, day, time) {
+    const o = (S.model || []).find(x => x.id === id); if (!o) throw new Error('This order was not found');
+    if (!me || me.role !== 'sales' || o.shop !== me.shop) throw new Error('Only this shop\'s Sales can change the date');
+    const t = L.ymd(new Date());
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day || ''))) throw new Error('Choose the date');
+    if (day < t) throw new Error('The date has passed');
+    if (day > L.addDays(t, L.MODEL_DAYS)) throw new Error('Choose a date within ' + L.MODEL_DAYS + ' days');
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(time || ''))) throw new Error('Choose the time');
+    const r0 = await sb.from('records').select('*').eq('id', id); if (r0.error) throw r0.error;
+    const row = (r0.data || [])[0]; if (!isOrderRow(row)) throw new Error('This order was not found');
+    if ((row.data || {}).status === 'ready') throw new Error('This order is Ready. It cannot be changed');
+    const d = Object.assign({}, row.data, { date: day, time: time, movedFrom: (row.data.movedFrom || (row.data.date + ' ' + row.data.time)) });
+    const u = await sb.from('records').update({ data: d, date: day }).eq('id', id).select('id');
+    if (u.error) throw u.error; if (!u.data || !u.data.length) throw new Error('Not allowed for your login');
+    const n = fromModel(Object.assign({}, row, { data: d, date: day })); mPut(n); return n;
+  }
   // Sales of the same shop (or Master): delete an order taken by mistake
   async function modelDelete(id) {
     const o = (S.model || []).find(x => x.id === id); if (!o) throw new Error('This order was not found');
@@ -2683,7 +2700,7 @@ const Sync = (function () {
     const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
     if (sub && sb) await sb.from('push_subs').delete().eq('endpoint', sub.endpoint);
   }
-  return { modelSave, modelSet, modelDelete, modelPhoto, modelPrune, recipeSaveItem, recipeDelete, recipeSaveBook, recipePhoto, noticeSend, init, signIn, signOut, deviceBeat, deviceDrop, revokeDevice, removeDevice, deviceId: devId, session: loadMe, loadAll, refresh, push, subscribe, erpLoad, erpSave, scanList, scanListB64, scanFrame, scanWarm, scanSame, erpDelete, boardLoad, boardPeople, boardLogins, boardPersonAdd, boardClaim, boardPersonSet, boardPersonDelete, boardSend, boardUrl, boardDelete, boardSubscribe, boardUnsubscribe, chatLoad, chatSend, chatUrl, chatDelete, chatSubscribe, chatUnsubscribe, pushSave, pushDrop, unsubscribe, setup, staffSql, SLOTS, hooks, pendingCount: () => pending, isDirty: () => dirty, clearDirty: () => { dirty = false; }, state: () => S, _map: { recRow, fromRec, bakRow, fromBak, reqRow, fromReq, rowsOf, stable } };
+  return { modelSave, modelSet, modelRedate, modelDelete, modelPhoto, modelPrune, recipeSaveItem, recipeDelete, recipeSaveBook, recipePhoto, noticeSend, init, signIn, signOut, deviceBeat, deviceDrop, revokeDevice, removeDevice, deviceId: devId, session: loadMe, loadAll, refresh, push, subscribe, erpLoad, erpSave, scanList, scanListB64, scanFrame, scanWarm, scanSame, erpDelete, boardLoad, boardPeople, boardLogins, boardPersonAdd, boardClaim, boardPersonSet, boardPersonDelete, boardSend, boardUrl, boardDelete, boardSubscribe, boardUnsubscribe, chatLoad, chatSend, chatUrl, chatDelete, chatSubscribe, chatUnsubscribe, pushSave, pushDrop, unsubscribe, setup, staffSql, SLOTS, hooks, pendingCount: () => pending, isDirty: () => dirty, clearDirty: () => { dirty = false; }, state: () => S, _map: { recRow, fromRec, bakRow, fromBak, reqRow, fromReq, rowsOf, stable } };
 })();
 </script>
 
@@ -3150,15 +3167,17 @@ const Sync = (function () {
   function moDay(d) { const t = today(); return d === t ? 'Today' : d === L.addDays(t, 1) ? 'Tomorrow' : DAYS[L.parse(d).getDay()].slice(0, 3) + ' ' + fmtShort(d); }
   function moCls(o) { if (o.status === 'ready') return ' mo-done'; const t = today(); return o.date <= t ? ' mo-today' : o.date === L.addDays(t, 1) ? ' mo-tom' : ''; }
   function moStatus(o) { return o.status === 'ready' ? '<span class="chip okc">✓ Ready' + (o.readyAt ? ' ' + esc(moClock(o.readyAt)) : '') + '</span>' : o.status === 'started' ? '<span class="chip wait">🔨 Started</span>' : '<span class="chip">🆕 New</span>'; }
+  function moWas(s) { const p = String(s || '').split(' '); return /^\d{4}-\d{2}-\d{2}$/.test(p[0]) ? fmtShort(p[0]) + ' ' + moTime(p[1]) : String(s || ''); }
   function moClock(ms) { const d = new Date(ms); return moTime(d.getHours() + ':' + d.getMinutes()); }
   function moPhotosHtml(o) {
     if (!o.ph || !o.ph.length) return '';
     return '<div class="mo-ph">' + o.ph.map(pid => { const u = moImg.get(pid); return '<button type="button" class="mo-th" data-act="mophoto" data-pid="' + esc(pid) + '">' + (u ? '<img src="' + esc(u) + '" alt="">' : '<span class="muted">⏳</span>') + '</button>'; }).join('') + '</div>';
   }
   function moCard(o) {
-    const icing = me.role === 'shop' && o.shop === me.shop, canDel = me.role === 'master' || (me.role === 'sales' && o.shop === me.shop);
-    let h = '<div class="card mo-card' + moCls(o) + '" data-mo="' + esc(o.id) + '">';
+    const icing = me.role === 'shop' && o.shop === me.shop, canDel = me.role === 'master' || (me.role === 'sales' && o.shop === me.shop), canMove = me.role === 'sales' && o.shop === me.shop && o.status !== 'ready';
+    let h = '<div class="card mo-card' + moCls(o) + (canMove ? ' swipe' + (swipeOpen === o.id ? ' open' : '') : '') + '" data-mo="' + esc(o.id) + '"' + (canMove ? ' data-oid="' + esc(o.id) + '"' : '') + '>';
     h += '<div class="mo-top"><b>📅 ' + esc(moDay(o.date)) + ' · ⏰ ' + esc(moTime(o.time)) + '</b><span class="chip">' + (o.mode === 'delivery' ? '🚗 Delivery' : '🏪 Pickup') + '</span>' + (me.role === 'master' ? '<span class="chip">🏪 ' + esc(o.shop) + '</span>' : '') + moStatus(o) + '</div>';
+    if (o.movedFrom && o.status !== 'ready') h += '<div class="muted">📅 Date changed (was ' + esc(moWas(o.movedFrom)) + ')</div>';
     h += '<div class="mo-cake">🎂 ' + esc(o.flavour) + ' · ' + esc(fmt(o.kg)) + ' kg</div>';
     h += '<div class="mo-wr">✍ Writing: <b>' + esc(o.writing) + '</b></div>';
     if (o.details) h += '<div class="mo-det">' + esc(o.details) + '</div>';
@@ -3166,6 +3185,7 @@ const Sync = (function () {
     h += '<div class="mo-money">Cake ₹' + esc(fmt(o.price)) + ' + Model ₹' + esc(fmt(o.charge)) + ' = <b>₹' + esc(fmt(o.total)) + '</b></div>';
     h += '<div class="muted">Order by: <b>' + esc(o.orderBy) + '</b>' + (o.status === 'started' && o.startedBy ? ' · Started by ' + esc(o.startedBy) : '') + (o.status === 'ready' && o.readyBy ? ' · Ready by ' + esc(o.readyBy) : '') + '</div>';
     if (icing && o.status !== 'ready') h += '<div class="two mo-btns">' + (o.status === 'new' ? '<button class="btn" data-act="mostart" data-id="' + esc(o.id) + '">🔨 Started</button>' : '<div></div>') + '<button class="btn primary" data-act="moready" data-id="' + esc(o.id) + '">✓ Ready</button></div>';
+    if (canMove) h += '<div class="by swipehint">⇠ swipe to change the date</div><button class="btn givebtn" data-act="moredate" data-id="' + esc(o.id) + '" style="margin-top:6px">📅 Change date</button>';
     if (canDel && o.status !== 'ready') h += '<button class="icon" data-act="model_del" data-id="' + esc(o.id) + '" style="margin-top:6px">🗑 Delete</button>';
     return h + '</div>';
   }
@@ -3299,6 +3319,7 @@ const Sync = (function () {
   const MO_NAG = 60000;
   function moFlag(id) { try { return !!window.localStorage.getItem('cw_mo1_' + id); } catch (e) { return !!moFlag['_' + id]; } }
   function moFlagSet(id) { moFlag['_' + id] = 1; try { window.localStorage.setItem('cw_mo1_' + id, '1'); } catch (e) { } }
+  const moFk = o => o.id + '|' + o.date + '|' + o.time;   // a new date or time gets its own 1-hour alert
   let moLastNag = 0;
   function moTick() {
     if (!me) return;
@@ -3310,7 +3331,7 @@ const Sync = (function () {
     list.forEach(function (o) {
       const due = L.modelDue(o);
       if (now >= due - 15 * 60000) { if (!nag) nag = o; }
-      else if (now >= due - 60 * 60000 && !moFlag(o.id)) { moFlagSet(o.id); toast('⏰ Model cake in 1 hour: ' + o.flavour + ' ' + fmt(o.kg) + ' kg at ' + moTime(o.time)); loudChime(); }
+      else if (now >= due - 60 * 60000 && !moFlag(moFk(o))) { moFlagSet(moFk(o)); toast('⏰ Model cake in 1 hour: ' + o.flavour + ' ' + fmt(o.kg) + ' kg at ' + moTime(o.time)); loudChime(); }
     });
     if (nag && now - moLastNag >= MO_NAG) { moLastNag = now; toast('⏰ ' + nag.flavour + ' ' + fmt(nag.kg) + ' kg (' + moTime(nag.time) + '): is it Ready?'); sayLoud('ये केक रेडी हुआ क्या?', 'hi-IN'); }
   }
@@ -3370,6 +3391,10 @@ const Sync = (function () {
     else if (act === 'model_del') {
       const o = moList().find(x => x.id === id); if (!o) return;
       openSheet('Delete this model order?', '<div class="fixed">' + esc(o.flavour) + ' · ' + esc(fmt(o.kg)) + ' kg · ' + esc(moDay(o.date)) + ' ' + esc(moTime(o.time)) + '</div><p class="muted">Use this only for an order taken by mistake or cancelled. Icing will not see it any more.</p><button class="btn bad" data-act="model_delok" data-id="' + esc(o.id) + '">🗑 Delete</button><button type="button" class="btn sec" data-act="close">Keep it</button>');
+    }
+    else if (act === 'moredate') {
+      const o = moList().find(x => x.id === id); if (!o) return; const t0 = today();
+      openSheet('📅 Change the date', '<form data-form="moredate" data-id="' + esc(o.id) + '"><div class="fixed">🎂 ' + esc(o.flavour) + ' · ' + esc(fmt(o.kg)) + ' kg · now ' + esc(moDay(o.date)) + ' ' + esc(moTime(o.time)) + '</div><label>New date</label><input type="date" name="f_date" min="' + t0 + '" max="' + L.addDays(t0, L.MODEL_DAYS) + '" value="' + esc(o.date) + '"><label>New time</label><input type="time" name="f_time" value="' + esc(o.time) + '"><div id="ferr" class="err"></div><button class="btn primary big" type="submit">Save the new date</button><button type="button" class="btn sec" data-act="close">Close</button></form>');
     }
     else if (act === 'model_delok') { Sync.modelDelete(id).then(function () { closeSheet(); toast('Deleted'); render(); }, function (e) { toast('⚠ ' + msgOf(e)); }); }
     else if (act === 'motablet') { const v = tbGet(); v.on = true; tbSet(v); tbWake(); render(); }
@@ -5561,6 +5586,7 @@ const Sync = (function () {
     if (kind === 'setup') { doSetup(f); return; }
     if (kind === 'rcsave' || kind === 'rcprices' || kind === 'rcpack') { rcSubmit(kind, f); return; }
     if (kind === 'modelsave') { moSubmit(f); return; }
+    if (kind === 'moredate') { if (moBusy) return; moBusy = true; showErr('⏳ Saving…'); Sync.modelRedate(id, val(f, 'date'), val(f, 'time')).then(function (o) { moBusy = false; swipeOpen = ''; closeSheet(); toast('📅 New date: ' + moDay(o.date) + ' ' + moTime(o.time) + '. Icing can see it'); render(); }, function (e) { moBusy = false; showErr('⚠ ' + msgOf(e)); }); return; }
     if (kind === 'devout') { doDevOut(val(f, 'id')); return; }
     if (kind === 'inew') {
       r = L.placeItem(S, me, { shop: val(f, 'shop'), item: val(f, 'item'), qty: val(f, 'qty'), unit: val(f, 'unit'), forDate: val(f, 'date'), note: val(f, 'note') }, today());
