@@ -2285,6 +2285,7 @@ const Sync = (function () {
   async function modelDelete(id) {
     const o = (S.model || []).find(x => x.id === id); if (!o) throw new Error('This order was not found');
     if (!me || !(me.role === 'master' || (me.role === 'sales' && o.shop === me.shop))) throw new Error('Only this shop\'s Sales can delete this order');
+    if (o.status === 'ready') throw new Error('This order is Ready. It cannot be changed; it goes by itself after midnight');
     if (!await modelDrop(o)) throw new Error('Not allowed for your login');
   }
   // After midnight of the day it was made Ready, an order is deleted (by any phone of that shop, or Master)
