@@ -1921,8 +1921,42 @@ const Logic = (function () {
     });
     return out;
   }
+  // Price history of one ingredient: [[date, ₹], ...]. Kept for 2 years (plus the last price before that), so this year can be set against last year.
+  const RC_KEEP = 730;
+  function rcHistAdd(h, date, rs) {
+    let out = Array.isArray(h) ? h.filter(x => Array.isArray(x) && DATE_RE.test(x[0]) && Number(x[1]) > 0).map(x => [x[0], Number(x[1])]) : [];
+    if (!(Number(rs) > 0)) return out;
+    const last = out[out.length - 1];
+    if (last && last[1] === Number(rs)) return out;
+    if (last && last[0] === date) { out[out.length - 1] = [date, Number(rs)]; if (out.length > 1 && out[out.length - 2][1] === Number(rs)) out.pop(); }
+    else out.push([date, Number(rs)]);
+    const cut = addDays(date, -RC_KEEP), before = out.filter(x => x[0] < cut);
+    out = (before.length ? [before[before.length - 1]] : []).concat(out.filter(x => x[0] >= cut));
+    return out;
+  }
+  // The price that held on a day (the first price written, if the day is before it)
+  function rcPriceAt(g, date) {
+    const h = (g && g.h) || []; if (!h.length) return g && Number(g.rs) > 0 ? { rs: Number(g.rs), d: null } : null;
+    let p = h[0]; for (const x of h) { if (x[0] <= date) p = x; else break; }
+    return { rs: p[1], d: p[0] };
+  }
+  // What changed in one item's ingredient prices in the last year (or since the first price), and what it did to cost and profit
+  function rcChange(book, item, size, today) {
+    if (!item || (item.type === 'other' && Number(item.cost) > 0)) return null;
+    const base = addDays(today, -365), ch = [], oldIng = {}, seen = {};
+    (item.lines || []).forEach(l => {
+      const k = rcKey(l.n), g = book.ing[k]; if (!g || seen[k]) return; seen[k] = 1;
+      const h = g.h || [], a = rcPriceAt(g, base), now = Number(g.rs) > 0 ? Number(g.rs) : null;
+      oldIng[k] = Object.assign({}, g, { rs: a ? a.rs : g.rs });
+      if (a && now && a.rs !== now && h.length > 1) ch.push({ n: g.n, a: a.rs, b: now, da: a.d, db: h[h.length - 1][0], pct: (now - a.rs) / a.rs * 100 });
+    });
+    if (!ch.length) return null;
+    const was = rcCost(Object.assign({}, book, { ing: Object.assign({}, book.ing, oldIng) }), item, size), is = rcCost(book, item, size);
+    const from = ch.reduce((m, c) => (!m || c.da < m ? c.da : m), null);
+    return { from: from, changes: ch, was: was, is: is, profitPct: was.profit ? (is.profit - was.profit) / Math.abs(was.profit) * 100 : 0 };
+  }
   function rcExtra(use, bought) { return use > 0 && bought > 0 ? (bought - use) / use * 100 : null; }
-  return { RC_SIZE, RC_PACK, rcKey, rcBaseUnit, rcEmpty, rcPackCost, rcIngCost, rcCost, rcCheck, rcFor, rcMonth, rcExtra, editBakeryOrder, deleteBakeryOrder, deleteBakeryDay, SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, frameDiff, frameEdge, liveStep, paperIn, LIVE_PAPER, ONLINE, BENTO_NAMES, onlineOrders, markOnlineReady, onlineCutoff, pruneOnline, outNote, onlineGiven, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
+  return { RC_SIZE, RC_PACK, rcHistAdd, rcPriceAt, rcChange, rcKey, rcBaseUnit, rcEmpty, rcPackCost, rcIngCost, rcCost, rcCheck, rcFor, rcMonth, rcExtra, editBakeryOrder, deleteBakeryOrder, deleteBakeryDay, SHOPS, ROLE_LABEL, ymd, parse, addDays, newState, visibleShops, placeItem, markBakeryReady, setBakeryGiven, confirmBakery, parseTyped, clearMistake, parseSpongeOrder, placeSpongeItems, addTypedProduction, addClosingBatch, ackWeekly, BOARD_NAME, normName, boardMine, boardGroupAlerts, boardDevices, boardThreads, boardPeopleList, boardAskedFeed, BRANCH_SHOP, erpDate, parseSalesRows, parsePurchaseRows, parseErpSheets, readXlsx, coverage, dayCheck, salesShort, matchErpItem, compareSales, salesLine, purchaseSummary, scanLines, scanText, scanKey, frameDiff, frameEdge, liveStep, paperIn, LIVE_PAPER, ONLINE, BENTO_NAMES, onlineOrders, markOnlineReady, onlineCutoff, pruneOnline, outNote, onlineGiven, erpDaily, erpCompare, erpLatest, erpSheetInfo, parseErpAll, erpCutoff, erpPlan, erpApply, erpWeekly, weekStart, hashId, ERP_CUTOFF, ERP_QSTART, inr, fmtDay, r1, receiveWeekly, qtyText, unitOfNeed, canCountNow, lineKey, lineEntries, deleteCakeLine, reportLineMistake, addWeeklySheet, haveZero, qtyOf, WEEKLY_PRODUCTS, WEEKLY_UNITS, UNIT_CYCLE, withUnit, parseClosingLine, otherName, matchCake, SHEET, SHEET_ALIAS, unmarkBakeryReady, placeSpongeBatch, SPONGE_FLAVORS, SPONGE_SIZES, SPONGE_TYPES, CUTOFF_HOUR, listFinal, canUndoProduction, undoProduction, addClosing, removeClosing, canAdd, addEntry, editEntry, deleteEntry, requestDelete, resolveRequest, pendingRequests, placeSponge, receiveSponge, correctReceived, spongeStatus, spongeDiffs, totals, totalsRange, monthRange, addMonths, modelTotals, stock, purchaseSpend, MENU, PRICES, canRequestDelete, placePlan, addSold, confirmReceipt, correctReceipt, reconcile, counterStock, foodCost, setFoodCostLimit, placePlanBatch, orderStatus, markReady };
 })();
 </script>
 
@@ -2150,7 +2184,7 @@ const Sync = (function () {
     if (!row) { const k = bk.ids[id]; delete bk.ids[id]; if (k === '#book') { bk.ing = {}; bk.pack = { '1 Kg': {}, '500 gm': {} }; } else if (k) delete bk.items[k]; return; }
     const d = row.data || {};
     if (row.id === RC_BOOK) {
-      bk.ids[row.id] = '#book'; bk.ing = {}; (d.ing || []).forEach(g => { if (g && g.n) bk.ing[L.rcKey(g.n)] = { n: g.n, u: g.u || 'kg', rs: Number(g.rs) > 0 ? Number(g.rs) : null, pk: Number(g.pk) > 0 ? Number(g.pk) : null }; });
+      bk.ids[row.id] = '#book'; bk.ing = {}; (d.ing || []).forEach(g => { if (g && g.n) bk.ing[L.rcKey(g.n)] = { n: g.n, u: g.u || 'kg', rs: Number(g.rs) > 0 ? Number(g.rs) : null, pk: Number(g.pk) > 0 ? Number(g.pk) : null }; const h = L.rcHistAdd(g.h, '0000-00-00', null); if (h.length) bk.ing[L.rcKey(g.n)].h = h; });
       bk.pack = { '1 Kg': Object.assign({}, (d.pack || {})['1 Kg']), '500 gm': Object.assign({}, (d.pack || {})['500 gm']) };
       bk.bookAt = Date.parse(row.created_at) || bk.bookAt || 0;
     } else if (d.name) { const k = L.rcKey(d.name); bk.ids[row.id] = k; bk.items[k] = { name: d.name, type: d.type === 'other' ? 'other' : 'cake', lines: d.lines || [], price: d.price, cost: d.cost, pack: d.pack, by: row.by_name || '', id: row.id }; }
@@ -2909,8 +2943,17 @@ const Sync = (function () {
   const rcPct = n => (n >= 0 ? '' : '−') + Math.abs(Math.round(n)) + '%';
   function rcBook() { if (!S.recipe) S.recipe = L.rcEmpty(); return S.recipe; }
   function rcCakes() { const a = []; MENU.forEach(g => g.items.forEach(i => a.push(i[0]))); return a; }
+  function rcDay(d) { return d ? fmtShort(d) + (d.slice(0, 4) !== today().slice(0, 4) ? ' ' + d.slice(0, 4) : '') : ''; }
+  function rcUp(p) { return (p > 0 ? '+' : p < 0 ? '−' : '') + (Math.abs(p) < 10 ? Math.round(Math.abs(p) * 10) / 10 : Math.round(Math.abs(p))) + '%'; }
+  // Ingredient price rises (or falls) and what they did to this item's profit, since a year ago or the first price
+  function rcChangeLine(bk, it) {
+    const sz = it.type === 'other' ? null : '1 Kg', c = L.rcChange(bk, it, sz, today()); if (!c) return '';
+    const up = c.is.profit < c.was.profit;
+    return '<div style="font-size:13px;margin-top:4px;padding:6px 8px;border-radius:8px;background:' + (up ? '#fdecea' : '#eaf6ee') + '">📈 <b>Since ' + esc(rcDay(c.from)) + ':</b> ' + c.changes.map(x => esc(x.n) + ' ' + rcRs(x.a) + ' → ' + rcRs(x.b) + ' (' + rcUp(x.pct) + ', ' + esc(rcDay(x.db)) + ')').join(', ') +
+      '<br>' + (sz ? '1 Kg ' : '1 pc ') + 'cost ' + rcRs(c.was.cost) + ' → ' + rcRs(c.is.cost) + ' · profit ' + rcRs(c.was.profit) + ' → <b style="color:' + (up ? '#C0392B' : '#2E7D4F') + '">' + rcRs(c.is.profit) + ' (' + rcUp(c.profitPct) + ')</b> · margin ' + rcPct(c.was.margin) + ' → ' + rcPct(c.is.margin) + '</div>';
+  }
   function rcLine(c, label) {
-    return '<div class="muted">' + label + 'cost ' + rcRs(c.cost) + ' · sells ' + rcRs(c.price) + ' · <b style="color:' + (c.profit >= 0 ? '#2E7D4F' : '#C0392B') + '">profit ' + rcRs(c.profit) + ' (' + rcPct(c.margin) + ')</b></div>';
+    return '<div class="muted">' + label + 'cost ' + rcRs(c.cost) + ' · sells ' + rcRs(c.price) + ' · <b style="color:' + (c.profit >= 0 ? '#2E7D4F' : '#C0392B') + '">profit ' + rcRs(c.profit) + ' (' + rcPct(c.margin) + ')</b>' + (c.price > 0 ? ' · food cost <b>' + rcPct(c.cost / c.price * 100) + '</b>' : '') + '</div>';
   }
   function rcTab() {
     const bk = rcBook();
@@ -2932,6 +2975,7 @@ const Sync = (function () {
       else { const a = L.rcCost(bk, it, '1 Kg'), b = L.rcCost(bk, it, '500 gm'); body = rcLine(a, '1 Kg: ') + rcLine(b, '½ Kg: '); }
       const miss = L.rcCost(bk, it, '1 Kg').missing;
       if (miss.length) body += '<div style="color:#b45309;font-size:13px">⚠ Price not set: ' + esc(miss.join(', ')) + '</div>';
+      body += rcChangeLine(bk, it);
       return '<div class="row rc-row" data-n="' + esc(it.name.toLowerCase()) + '"' + show(it.name) + '><div class="grow"><b>' + esc(it.name) + (it.type === 'other' ? ' <span class="chip">other</span>' : '') + '</b>' + body + '</div><button class="icon" data-act="rcedit" data-name="' + esc(it.name) + '" data-type="' + it.type + '">✎</button></div>';
     }).join('') : '<div class="muted">No recipe yet. Tap “+ Add” on a cake above.</div>') + '</div>';
     h += '<button class="btn" data-act="rcother" style="width:100%">+ Other item (pastry etc.)</button>';
@@ -2988,7 +3032,9 @@ const Sync = (function () {
         if ((rs !== '' && (!(Number(rs) >= 0) || !isFinite(Number(rs)))) || (pk !== '' && (!(Number(pk) >= 0) || !isFinite(Number(pk))))) return err('Check the numbers for ' + g.n);
         const u = !used[k] && ['kg', 'ltr', 'pcs'].indexOf(us) >= 0 ? us : g.u, nrs = Number(rs) > 0 ? Number(rs) : null, npk = u !== 'pcs' && Number(pk) > 0 ? Number(pk) : null;
         if (!ing[k] && !nrs && !npk) continue; // a weekly item with nothing written stays out
-        ing[k] = Object.assign({}, g, { u: u, rs: nrs, pk: npk });
+        let h = g.h;
+        if (nrs && nrs !== g.rs) { if (!(h && h.length) && Number(g.rs) > 0) h = [[bk.bookAt ? L.ymd(new Date(bk.bookAt)) : today(), Number(g.rs)]]; h = L.rcHistAdd(h, today(), nrs); }
+        ing[k] = Object.assign({}, g, { u: u, rs: nrs, pk: npk }); if (h && h.length) ing[k].h = h; else delete ing[k].h;
       }
       rcBusy = true; err('⏳ Saving…');
       Sync.recipeSaveBook(ing, null).then(done('✓ Prices saved. All costs are updated'), bad());
@@ -3016,6 +3062,7 @@ const Sync = (function () {
     rows.forEach((r, i) => {
       const g = r.g, lock = !!used[r.k], un = g.u === 'ltr' ? 'ltr' : g.u === 'pcs' ? 'pc' : 'kg';
       h += '<div class="rcp rc-prow" data-n="' + esc(g.n.toLowerCase()) + '"' + (q && g.n.toLowerCase().indexOf(q) < 0 ? ' style="display:none"' : '') + '><input type="hidden" name="f_k' + i + '" value="' + esc(r.k) + '">' + (r.fresh ? '<input type="hidden" name="f_n' + i + '" value="' + esc(g.n) + '">' : '') + '<b>' + esc(g.n) + '</b>' + (Number(g.rs) > 0 ? '' : ' <span style="color:#b45309">⚠ price not set</span>');
+      if (g.h && g.h.length > 1) { const hh = g.h.slice(-4), p0 = g.h[0][1], p1 = g.h[g.h.length - 1][1]; h += '<div class="muted" style="font-size:13px">Price history: ' + hh.map(x => esc(rcDay(x[0])) + ' ' + rcRs(x[1])).join(' · ') + ' (' + rcUp((p1 - p0) / p0 * 100) + ' since ' + esc(rcDay(g.h[0][0])) + ')</div>'; }
       h += '<div class="two">' + (lock ? '' : '<div><label>Counted in</label><select name="f_u' + i + '" data-rcpu="1">' + [['kg', 'kg'], ['ltr', 'ltr'], ['pcs', 'pcs']].map(x => '<option value="' + x[0] + '"' + (x[0] === g.u ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></div>') + '<div><label data-rcl="rs">₹ for 1 ' + esc(un) + '</label><input name="f_rs' + i + '" type="number" inputmode="decimal" min="0" step="any" value="' + esc(g.rs || '') + '"></div><div' + (g.u === 'pcs' ? ' style="display:none"' : '') + ' data-rcpk="1"><label data-rcl="pk">1 pkt / bottle / tin = ? ' + esc(un) + '</label><input name="f_pk' + i + '" type="number" inputmode="decimal" min="0" step="any" value="' + esc(g.pk || '') + '"></div></div></div>';
     });
     h += '<p class="muted">“1 pkt = ? kg” is only needed when the shop buys it in packets or bottles, so the monthly use can count what was bought.</p><div class="err" id="ferr"></div><button class="btn primary">Save prices</button></form>';
