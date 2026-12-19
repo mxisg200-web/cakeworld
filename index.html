@@ -106,6 +106,7 @@ nav .in.n9 button{font-size:9px}nav .in.n9 button .e{font-size:18px}
 .mo-card{border-width:2px}.mo-card.mo-today{background:var(--badbg);border-color:var(--bad)}.mo-card.mo-tom{background:var(--warnbg);border-color:var(--warn)}.mo-card.mo-done{opacity:.75}
 .mo-top{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}.mo-top b{margin-right:auto}
 .mo-cake{font-size:18px;font-weight:700;margin:4px 0}.mo-wr{margin:4px 0}.mo-det{white-space:pre-wrap;background:rgba(255,255,255,.6);border-radius:10px;padding:8px;margin:6px 0}
+.mo-spk{display:block;margin:0 0 6px;border:0;border-radius:999px;background:var(--pri);color:#fff;font-weight:700;padding:6px 12px;font-size:14px}
 .mo-money{margin:6px 0;font-size:15px}.mo-btns{margin-top:8px}
 .mo-ph{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.mo-th{position:relative;width:96px;height:96px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff;padding:0;display:flex;align-items:center;justify-content:center}
 .mo-th img{width:100%;height:100%;object-fit:cover}.mo-st{position:absolute;left:3px;bottom:3px;border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font-size:12px;padding:1px 6px}.mo-st.ok{background:var(--ok)}
@@ -3202,7 +3203,7 @@ const Sync = (function () {
     if (o.movedFrom && o.status !== 'ready') h += '<div class="muted">📅 Date changed (was ' + esc(moWas(o.movedFrom)) + ')</div>';
     h += '<div class="mo-cake">🎂 ' + esc(o.flavour) + ' · ' + esc(fmt(o.kg)) + ' kg</div>';
     h += '<div class="mo-wr">✍ Writing: <b>' + esc(o.writing) + '</b></div>';
-    if (o.details) h += '<div class="mo-det">' + esc(o.details) + '</div>';
+    if (o.details) h += '<div class="mo-det">' + (icing ? '<button type="button" class="mo-spk" data-act="mospeak" data-id="' + esc(o.id) + '" aria-label="Listen in Hindi">' + (moSpeaking === o.id ? '⏹ Stop' : '🔊 हिंदी में सुनें') + '</button>' : '') + esc(o.details) + '</div>';
     h += moPhotosHtml(o);
     h += '<div class="mo-money">Cake ₹' + esc(fmt(o.price)) + ' + Model ₹' + esc(fmt(o.charge)) + ' = <b>₹' + esc(fmt(o.total)) + '</b></div>';
     h += '<div class="muted">Order by: <b>' + esc(o.orderBy) + '</b>' + (o.status === 'started' && o.startedBy ? ' · Started by ' + esc(o.startedBy) : '') + (o.status === 'ready' && o.readyBy ? ' · Ready by ' + esc(o.readyBy) : '') + '</div>';
@@ -3351,6 +3352,55 @@ const Sync = (function () {
       Sync.modelPhoto(pid).then(function (u) { if (!u) { b.innerHTML = ''; b.style.display = 'none'; return; } moImg.set(pid, u); Array.prototype.forEach.call(document.querySelectorAll('[data-act="mophoto"][data-pid="' + pid + '"]'), function (n) { n.innerHTML = '<img src="' + esc(u) + '" alt="">'; }); }).catch(function () { b.innerHTML = ''; b.style.display = 'none'; });
     });
   }
+  // ---- Icing: the speaker button reads "Other details" aloud in Hindi (written in English or Malayalam is put into Hindi first)
+  const moHi = new Map();
+  let moSpeaking = '';
+  async function moToHindi(text) {
+    const t = String(text || '').trim(); if (!t) return '';
+    if (/[\u0900-\u097F]/.test(t) && !/[A-Za-z\u0D00-\u0D7F]{3,}/.test(t)) return t;   // already Hindi
+    if (moHi.has(t)) return moHi.get(t);
+    let out = '';
+    // 1) Chrome's own translator on the phone (free, nothing leaves the phone), for English text
+    try {
+      if (!/[\u0D00-\u0D7F]/.test(t) && typeof window.Translator !== 'undefined' && window.Translator.create) {
+        const av = await window.Translator.availability({ sourceLanguage: 'en', targetLanguage: 'hi' });
+        if (av && av !== 'unavailable') { const tr = await window.Translator.create({ sourceLanguage: 'en', targetLanguage: 'hi' }); out = String(await tr.translate(t) || ''); }
+      }
+    } catch (e) { out = ''; }
+    // 2) otherwise Google Translate (free, the same one staff use today)
+    if (!out) {
+      const r = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=hi&dt=t&q=' + encodeURIComponent(t.slice(0, 2000)));
+      if (r.ok) { const j = await r.json(); out = ((j && j[0]) || []).map(x => (x && x[0]) || '').join(''); }
+    }
+    if (!out.trim()) throw new Error('Could not put it into Hindi');
+    moHi.set(t, out); return out;
+  }
+  function moVoice() {
+    let vs = []; try { vs = window.speechSynthesis.getVoices() || []; } catch (e) { }
+    const hi = vs.filter(v => /^hi([-_]|$)/i.test(v.lang || ''));
+    // a voice from the internet (Google) sounds more natural than the one kept on the phone
+    return hi.find(v => /google/i.test(v.name) && !v.localService) || hi.find(v => !v.localService) || hi.find(v => /google/i.test(v.name)) || hi[0] || null;
+  }
+  function moSpeak(text) {
+    const ss = window.speechSynthesis; if (!ss || typeof SpeechSynthesisUtterance === 'undefined') { toast('⚠ This phone cannot read aloud'); return; }
+    ss.cancel();
+    // long text is said in short parts (some phones stop a long one half way)
+    const parts = String(text).split(/(?<=[।.!?\n,;])\s*/).map(x => x.trim()).filter(Boolean).reduce((a, x) => { const l = a[a.length - 1]; if (l && (l + ' ' + x).length < 180) a[a.length - 1] = l + ' ' + x; else a.push(x); return a; }, []);
+    const v = moVoice();
+    parts.forEach(function (p, i) { const u = new SpeechSynthesisUtterance(p); u.lang = (v && v.lang) || 'hi-IN'; if (v) u.voice = v; u.rate = 0.95; u.pitch = 1; u.volume = 1; if (i === parts.length - 1) u.onend = function () { moSpeaking = ''; Array.prototype.forEach.call(document.querySelectorAll('[data-act="mospeak"]'), function (b) { b.textContent = '🔊 हिंदी में सुनें'; }); }; ss.speak(u); });
+  }
+  async function moSpeakOrder(id, btn) {
+    const ss = window.speechSynthesis;
+    if (moSpeaking === id) { try { ss.cancel(); } catch (e) { } moSpeaking = ''; if (btn) btn.textContent = '🔊 हिंदी में सुनें'; return; }   // a second tap stops it
+    const o = moList().find(x => x.id === id); if (!o || !o.details) return;
+    if (!me || me.role !== 'shop' || o.shop !== me.shop) return;
+    moSpeaking = id; if (btn) btn.textContent = '⏳ …';
+    let hi = '';
+    try { hi = await moToHindi(o.details); } catch (e) { hi = o.details; toast('⚠ Could not put it into Hindi (internet?). Reading it as written'); }
+    if (btn) btn.textContent = '⏹ Stop';
+    if (moSpeaking === id) moSpeak(hi);
+  }
+  try { if (window.speechSynthesis) window.speechSynthesis.getVoices(); } catch (e) { }
   // ---- reminders on Icing phones and the tablet: once 1 hour before; from 15 minutes before, asked again and again until Ready
   const MO_NAG = 60000;
   function moFlag(id) { try { return !!window.localStorage.getItem('cw_mo1_' + id); } catch (e) { return !!moFlag['_' + id]; } }
@@ -3409,6 +3459,7 @@ const Sync = (function () {
     const t = ev.target.closest ? ev.target.closest('[data-act]') : null; if (!t) return;
     const act = t.dataset.act, id = t.dataset.id;
     if (act === 'monew') { moForm(); }
+    else if (act === 'mospeak') { moSpeakOrder(id, t); }
     else if (act === 'mopick') { const fi = document.getElementById('moFile'); if (fi) fi.click(); }
     else if (act === 'mophdel') { const d = moDraftLoad(), i = Number(t.dataset.i); if (i >= 0 && i < d.photos.length) { d.photos.splice(i, 1); const ent = d.ups.splice(i, 1)[0]; moDraftStore(); moPhotosSave(); moThumbs(); if (ent) (moUp.get(ent.id) || Promise.resolve()).then(function () { Sync.modelPhotoDel(ent.id); }); } }
     else if (act === 'mokg') { const f = document.querySelector('form[data-form="modelsave"]'); if (f) { f.elements.f_kg.value = t.dataset.kg; moDraftSave(); moPriceText(f); } }
