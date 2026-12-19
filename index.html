@@ -108,7 +108,8 @@ nav .in.n9 button{font-size:9px}nav .in.n9 button .e{font-size:18px}
 .mo-cake{font-size:18px;font-weight:700;margin:4px 0}.mo-wr{margin:4px 0}.mo-det{white-space:pre-wrap;background:rgba(255,255,255,.6);border-radius:10px;padding:8px;margin:6px 0}
 .mo-money{margin:6px 0;font-size:15px}.mo-btns{margin-top:8px}
 .mo-ph{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.mo-th{position:relative;width:96px;height:96px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff;padding:0;display:flex;align-items:center;justify-content:center}
-.mo-th img{width:100%;height:100%;object-fit:cover}.mo-x{position:absolute;top:2px;right:2px;border:0;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;width:26px;height:26px}
+.mo-th img{width:100%;height:100%;object-fit:cover}.mo-st{position:absolute;left:3px;bottom:3px;border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font-size:12px;padding:1px 6px}.mo-st.ok{background:var(--ok)}
+.mo-x{position:absolute;top:2px;right:2px;border:0;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;width:26px;height:26px}
 .tb{min-height:100vh;background:var(--bg)}.tb-head{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:10px 14px;background:#fff;border-bottom:1px solid var(--line);font-size:18px}
 .tb-head .btn{width:auto;margin:0 0 0 auto}.tb-ck{display:flex;gap:6px;align-items:center;font-size:18px}.tb-ck input{width:24px;height:24px}
 .tb-grid{display:grid;gap:10px;padding:10px}.tb1 .tb-grid{grid-template-columns:1fr}.tb2 .tb-grid{grid-template-columns:1fr 1fr}.tb3 .tb-grid{grid-template-columns:1fr 1fr 1fr}
@@ -1982,7 +1983,7 @@ const Logic = (function () {
     if (d.mode !== 'pickup' && d.mode !== 'delivery') return fail('Choose Pickup or Delivery');
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(d.time || ''))) return fail('Choose the time');
     if (!PRICES[d.flavour]) return fail('Choose the flavour from the menu');
-    const w = Number(d.kg); if (!(w > 0) || w > 50 || !isFinite(w)) return fail('Write the weight in kg');
+    const w = Number(d.kg); if (!(w >= 0.25) || w > 50 || !isFinite(w)) return fail('Write the weight in kg (250 g or more)');
     if (!String(d.writing || '').trim()) return fail('Write what goes on the cake (or write: No writing)');
     const c = Number(d.charge); if (String(d.charge == null ? '' : d.charge).trim() === '' || !(c > 0) || c > 100000 || !isFinite(c)) return fail('Write the model charge');
     if (String(d.orderBy || '').trim().length < 2) return fail('Write your name in “Order by”');
@@ -2235,30 +2236,40 @@ const Sync = (function () {
   const mMine = shop => !!me && (me.role === 'master' || (!!shop && shop === me.shop));
   function fromModel(r) { const d = r.data || {}; return Object.assign({}, d, { id: r.id, shop: r.shop, by: r.by_name || '', at: Date.parse(r.created_at) || 0, ph: Array.isArray(d.ph) ? d.ph.slice(0, L.MODEL_PHOTOS) : [], status: d.status || 'new' }); }
   function isOrderRow(r) { return !!r && r.kind === 'model' && !!r.data && r.data.part !== 'photo' && String(r.date || '') >= '2000-01-01' && !!r.data.flavour; }
+  let mLoaded = false, mOrphanDone = false;
   async function modelLoad() {
     if (!mSees()) return [];
     const rows = await fetchAll('records', q => { const b = q.eq('kind', 'model').gte('date', '2000-01-01'); return me.role === 'master' ? b : b.eq('shop', me.shop); });
     const out = []; rows.forEach(r => { if (!isOrderRow(r) || !mMine(r.shop)) return; const o = fromModel(r); o.ph.forEach(id => mPhotoIds.add(id)); out.push(o); });
-    return out;
+    mLoaded = true; return out;
   }
   function mPut(o) { S.model = (S.model || []).filter(x => x.id !== o.id).concat([o]); }
-  async function modelSave(d, photos) {
+  // a photo goes up as soon as Sales adds it (while the rest of the form is filled), so Send is quick
+  async function modelPhotoUp(oid, pid, u) {
+    if (!me || me.role !== 'sales') throw new Error('Only Sales can add photos');
+    if (!/^data:image\/(jpeg|png|webp);base64,/.test(String(u || ''))) throw new Error('Could not read the photo');
+    const r = await sb.from('records').insert({ id: pid, kind: 'model', shop: me.shop, date: MODEL_PHOTO_DATE, data: { part: 'photo', oid: oid, img: u }, by_name: me.name || '' });
+    if (r.error && !/duplicate key/i.test(r.error.message || '')) throw r.error;
+    mPhotoIds.add(pid); mPhotos.set(pid, u); return pid;
+  }
+  async function modelPhotoDel(pid) { try { await sb.from('records').delete().eq('id', pid); } catch (e) { } mPhotos.delete(pid); mPhotoIds.delete(pid); }
+  async function modelSave(d, photos, ups) {
     if (!me || me.role !== 'sales') throw new Error('Only Sales can take a model order');
     const c = L.modelCheck(d, L.ymd(new Date())); if (!c.ok) throw new Error(c.error);
-    const id = newId(), ph = [], by = me.name || '';
-    try {
-      const list = (photos || []).slice(0, L.MODEL_PHOTOS);
-      for (let i = 0; i < list.length; i++) {
-        const u = String(list[i] || ''); if (!/^data:image\/(jpeg|png|webp);base64,/.test(u)) continue;
-        const pid = L.hashId('cwmodel|photo|' + id + '|' + i);
-        const r = await sb.from('records').insert({ id: pid, kind: 'model', shop: me.shop, date: MODEL_PHOTO_DATE, data: { part: 'photo', oid: id, img: u }, by_name: by });
-        if (r.error) throw r.error; ph.push(pid); mPhotoIds.add(pid); mPhotos.set(pid, u);
-      }
-      const data = Object.assign({}, c.order, { ph: ph, status: 'new' });
-      const r = await sb.from('records').insert({ id: id, kind: 'model', shop: me.shop, date: c.order.date, data: data, by_name: by });
-      if (r.error) throw r.error;
-      const o = fromModel({ id: id, kind: 'model', shop: me.shop, date: c.order.date, data: data, by_name: by, created_at: new Date().toISOString() }); mPut(o); return o;
-    } catch (e) { for (const pid of ph) { try { await sb.from('records').delete().eq('id', pid); } catch (x) { } mPhotoIds.delete(pid); mPhotos.delete(pid); } throw e; }
+    const id = d.oid || newId(), ph = [], by = me.name || '';
+    const list = (photos || []).slice(0, L.MODEL_PHOTOS);
+    for (let i = 0; i < list.length; i++) {
+      const u = String(list[i] || ''); if (!/^data:image\/(jpeg|png|webp);base64,/.test(u)) continue;
+      const ent = ups && ups[i], pid = (ent && ent.id) || L.hashId('cwmodel|photo|' + id + '|s' + i);
+      let there = false;
+      if (ent && ent.ok) { const q = await sb.from('records').select('id').eq('id', pid); there = !q.error && !!(q.data && q.data.length); }
+      if (!there) await modelPhotoUp(id, pid, u);
+      ph.push(pid);
+    }
+    const data = Object.assign({}, c.order, { ph: ph, status: 'new' });
+    const r = await sb.from('records').insert({ id: id, kind: 'model', shop: me.shop, date: c.order.date, data: data, by_name: by });
+    if (r.error && !/duplicate key/i.test(r.error.message || '')) throw r.error;   // a duplicate means this same order already went (a retry)
+    const o = fromModel({ id: id, kind: 'model', shop: me.shop, date: c.order.date, data: data, by_name: by, created_at: new Date().toISOString() }); mPut(o); return o;
   }
   // Icing of the same shop: Started / Ready
   async function modelSet(id, st, who) {
@@ -2309,7 +2320,18 @@ const Sync = (function () {
   let mPruning = false;
   async function modelPrune() {
     if (!S || !mSees() || mPruning) return; mPruning = true;
-    try { const today = L.ymd(new Date()); for (const o of (S.model || []).filter(x => L.modelGone(x, today) && mMine(x.shop))) { try { await modelDrop(o); } catch (e) { } } } finally { mPruning = false; }
+    try {
+      const today = L.ymd(new Date()); for (const o of (S.model || []).filter(x => L.modelGone(x, today) && mMine(x.shop))) { try { await modelDrop(o); } catch (e) { } }
+      // photos of an order that was never sent (or is gone) are cleared after 7 days
+      if (mLoaded && !mOrphanDone) {
+        mOrphanDone = true;
+        const cut = new Date(Date.now() - 7 * 864e5).toISOString();
+        let q = sb.from('records').select('id,shop,created_at,oid:data->>oid').eq('kind', 'model').lt('date', '2000-01-01').lt('created_at', cut);
+        if (me.role !== 'master') q = q.eq('shop', me.shop);
+        const r = await q, known = new Set((S.model || []).map(o => o.id));
+        for (const row of ((r && r.data) || [])) { const oid = row.oid || (row.data && row.data.oid); if (oid && !known.has(oid) && mMine(row.shop)) { try { await sb.from('records').delete().eq('id', row.id); } catch (e) { } } }
+      }
+    } catch (e) { } finally { mPruning = false; }
   }
   async function modelPhoto(pid) {
     if (mPhotos.has(pid)) return mPhotos.get(pid);
@@ -2700,7 +2722,7 @@ const Sync = (function () {
     const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
     if (sub && sb) await sb.from('push_subs').delete().eq('endpoint', sub.endpoint);
   }
-  return { modelSave, modelSet, modelRedate, modelDelete, modelPhoto, modelPrune, recipeSaveItem, recipeDelete, recipeSaveBook, recipePhoto, noticeSend, init, signIn, signOut, deviceBeat, deviceDrop, revokeDevice, removeDevice, deviceId: devId, session: loadMe, loadAll, refresh, push, subscribe, erpLoad, erpSave, scanList, scanListB64, scanFrame, scanWarm, scanSame, erpDelete, boardLoad, boardPeople, boardLogins, boardPersonAdd, boardClaim, boardPersonSet, boardPersonDelete, boardSend, boardUrl, boardDelete, boardSubscribe, boardUnsubscribe, chatLoad, chatSend, chatUrl, chatDelete, chatSubscribe, chatUnsubscribe, pushSave, pushDrop, unsubscribe, setup, staffSql, SLOTS, hooks, pendingCount: () => pending, isDirty: () => dirty, clearDirty: () => { dirty = false; }, state: () => S, _map: { recRow, fromRec, bakRow, fromBak, reqRow, fromReq, rowsOf, stable } };
+  return { modelSave, modelPhotoUp, modelPhotoDel, modelSet, modelRedate, modelDelete, modelPhoto, modelPrune, recipeSaveItem, recipeDelete, recipeSaveBook, recipePhoto, noticeSend, init, signIn, signOut, deviceBeat, deviceDrop, revokeDevice, removeDevice, deviceId: devId, session: loadMe, loadAll, refresh, push, subscribe, erpLoad, erpSave, scanList, scanListB64, scanFrame, scanWarm, scanSame, erpDelete, boardLoad, boardPeople, boardLogins, boardPersonAdd, boardClaim, boardPersonSet, boardPersonDelete, boardSend, boardUrl, boardDelete, boardSubscribe, boardUnsubscribe, chatLoad, chatSend, chatUrl, chatDelete, chatSubscribe, chatUnsubscribe, pushSave, pushDrop, unsubscribe, setup, staffSql, SLOTS, hooks, pendingCount: () => pending, isDirty: () => dirty, clearDirty: () => { dirty = false; }, state: () => S, _map: { recRow, fromRec, bakRow, fromBak, reqRow, fromReq, rowsOf, stable } };
 })();
 </script>
 
@@ -3213,25 +3235,39 @@ const Sync = (function () {
     if (moDraft) return moDraft;
     let d = null; try { d = JSON.parse(window.localStorage.getItem(moKey()) || 'null'); } catch (e) { }
     moDraft = Object.assign({ photos: [] }, d || {}); if (!Array.isArray(moDraft.photos)) moDraft.photos = [];
+    if (!Array.isArray(moDraft.ups)) moDraft.ups = [];
     return moDraft;
   }
   async function moPhotosLoad() {
     const d = moDraftLoad(); if (d.photosLoaded) return d;
     d.photosLoaded = true;
     try { if (window.caches) { const c = await caches.open('cw-modraft'), ks = await c.keys(), out = []; for (const k of ks) { if (k.url.indexOf(moKey()) < 0) continue; const r = await c.match(k); if (r) out.push([k.url, await r.text()]); } out.sort((a, b) => a[0] < b[0] ? -1 : 1); if (out.length) d.photos = out.map(x => x[1]).filter(u => /^data:image\//.test(u)).slice(0, L.MODEL_PHOTOS); } } catch (e) { }
+    moUpFix(d); moUpAll();
     return d;
   }
   function moDraftSave() {
     const d = moDraftLoad(), f = document.querySelector('form[data-form="modelsave"]');
     if (f) ['date', 'time', 'flavour', 'kg', 'writing', 'charge', 'orderBy', 'details'].forEach(k => { const el = f.elements['f_' + k]; if (el) d[k] = el.value; });
     if (f) { const m = f.querySelector('input[name="f_mode"]:checked'); d.mode = m ? m.value : ''; }
-    try { const o = Object.assign({}, d); delete o.photos; delete o.photosLoaded; window.localStorage.setItem(moKey(), JSON.stringify(o)); } catch (e) { }
+    moDraftStore();
   }
+  function moDraftStore() { const d = moDraftLoad(); try { const o = Object.assign({}, d); delete o.photos; delete o.photosLoaded; window.localStorage.setItem(moKey(), JSON.stringify(o)); } catch (e) { } }
+  // each photo of the order being filled goes up to the server at once, in the background
+  const moUp = new Map();
+  function moNewPid(d) { if (!d.oid) d.oid = L.hashId('cwmodel|order|' + (me ? me.id : '') + '|' + Date.now() + '|' + Math.random()); d.seq = (d.seq || 0) + 1; return { id: L.hashId('cwmodel|photo|' + d.oid + '|' + d.seq), ok: false }; }
+  function moUpFix(d) { while (d.ups.length < d.photos.length) d.ups.push(moNewPid(d)); if (d.ups.length > d.photos.length) d.ups.length = d.photos.length; }
+  function moUpOne(ent, u) {
+    if (!ent || ent.ok) return Promise.resolve();
+    if (moUp.has(ent.id)) return moUp.get(ent.id);
+    const p = Sync.modelPhotoUp(moDraftLoad().oid, ent.id, u).then(function () { ent.ok = true; moDraftStore(); moThumbs(); }, function () { }).then(function () { moUp.delete(ent.id); });
+    moUp.set(ent.id, p); return p;
+  }
+  function moUpAll() { const d = moDraftLoad(); moUpFix(d); return Promise.all(d.photos.map((u, i) => moUpOne(d.ups[i], u))); }
   async function moPhotosSave() {
     const d = moDraftLoad();
     try { if (!window.caches) return; const c = await caches.open('cw-modraft'), ks = await c.keys(); for (const k of ks) if (k.url.indexOf(moKey()) >= 0) await c.delete(k); for (let i = 0; i < d.photos.length; i++) await c.put(location.origin + '/modraft/' + moKey() + '/' + i, new Response(d.photos[i])); } catch (e) { }
   }
-  function moDraftClear() { moDraft = { photos: [], photosLoaded: true }; try { window.localStorage.removeItem(moKey()); } catch (e) { } moPhotosSave(); }
+  function moDraftClear() { moDraft = { photos: [], ups: [], photosLoaded: true }; try { window.localStorage.removeItem(moKey()); } catch (e) { } moPhotosSave(); }
   function moPriceText(f) {
     const fl = f.elements.f_flavour.value, kg = Number(f.elements.f_kg.value), ch = Number(f.elements.f_charge.value), p = L.modelPrice(fl, kg);
     const a = $('#moPrice'), b = $('#moTotal');
@@ -3240,7 +3276,7 @@ const Sync = (function () {
   }
   function moThumbs() {
     const d = moDraftLoad(), box = $('#moPh'); if (!box) return;
-    box.innerHTML = d.photos.map((u, i) => '<div class="mo-th"><img src="' + esc(u) + '" alt=""><button type="button" class="mo-x" data-act="mophdel" data-i="' + i + '" aria-label="Remove photo">✕</button></div>').join('');
+    box.innerHTML = d.photos.map((u, i) => '<div class="mo-th"><img src="' + esc(u) + '" alt="">' + (d.ups[i] && d.ups[i].ok ? '<span class="mo-st ok" title="Sent">✓</span>' : '<span class="mo-st" title="Sending">⏳</span>') + '<button type="button" class="mo-x" data-act="mophdel" data-i="' + i + '" aria-label="Remove photo">✕</button></div>').join('');
     const pk = $('#moPick'); if (pk) { pk.style.display = d.photos.length >= L.MODEL_PHOTOS ? 'none' : ''; pk.textContent = '📷 Add photo (' + d.photos.length + ' of ' + L.MODEL_PHOTOS + ')'; }
   }
   async function moForm() {
@@ -3253,7 +3289,7 @@ const Sync = (function () {
     h += '<label>Pickup or Delivery *</label><div class="seg"><label><input type="radio" name="f_mode" value="pickup"' + (d.mode === 'pickup' ? ' checked' : '') + '><span>🏪 Pickup</span></label><label><input type="radio" name="f_mode" value="delivery"' + (d.mode === 'delivery' ? ' checked' : '') + '><span>🚗 Delivery</span></label></div>';
     h += '<label>Time *</label><input type="time" name="f_time" value="' + v('time') + '">';
     h += '<label>Flavour *</label><select name="f_flavour">' + opts + '</select>';
-    h += '<label>Weight (kg) *</label><input type="number" name="f_kg" inputmode="decimal" min="0.5" max="50" step="any" placeholder="e.g. 2" value="' + v('kg') + '"><div class="acts" style="margin-top:6px">' + [1, 1.5, 2, 3, 5].map(w => '<button type="button" class="chip-b" data-act="mokg" data-kg="' + w + '">' + w + ' kg</button>').join('') + '</div>';
+    h += '<label>Weight (kg) *</label><input type="number" name="f_kg" inputmode="decimal" min="0.25" max="50" step="any" placeholder="Tap below, or type (e.g. 4.5)" value="' + v('kg') + '"><div class="acts" style="margin-top:6px">' + [[0.25, '250 g'], [0.5, '½ kg'], [1, '1 kg'], [1.5, '1.5 kg'], [2, '2 kg'], [2.5, '2.5 kg'], [3, '3 kg']].map(w => '<button type="button" class="chip-b" data-act="mokg" data-kg="' + w[0] + '">' + w[1] + '</button>').join('') + '</div><div class="muted" style="margin:4px 2px 0">More than 3 kg: type the weight in the box.</div>';
     h += '<label>Writing on the cake *</label><input name="f_writing" maxlength="200" placeholder="Happy Birthday Anu (or write: No writing)" value="' + v('writing') + '">';
     h += '<label>Model charge ₹ *</label><input type="number" name="f_charge" inputmode="decimal" min="1" step="any" placeholder="Model / working charge" value="' + v('charge') + '">';
     h += '<div class="two"><div><label>Cake price</label><div class="fixed" id="moPrice">—</div></div><div><label>Total</label><div class="fixed" id="moTotal">—</div></div></div>';
@@ -3265,24 +3301,24 @@ const Sync = (function () {
     const f = document.querySelector('form[data-form="modelsave"]'); if (f) moPriceText(f);
     moThumbs();
   }
-  // a photo stays clear: a normal-size photo is kept exactly as it is; only a very large one is made smaller
-  const MO_MAX = 700 * 1024;
+  // like WhatsApp: a big camera photo is made small (longest side 1600 px, a few hundred KB) but stays clear; a photo that is already small is kept as it is
+  const MO_KEEP = 350 * 1024, MO_AIM = 450 * 1024;
   function moRead(file) {
     return new Promise(function (res, rej) {
       const type = String(file.type || '').toLowerCase();
-      if (/^image\/(jpeg|png|webp)$/.test(type) && file.size > 0 && file.size <= MO_MAX) { const fr = new FileReader(); fr.onload = function () { const u = String(fr.result || ''); if (/^data:image\/(jpeg|png|webp);base64,/.test(u)) res(u); else rej(new Error('Could not read the photo')); }; fr.onerror = function () { rej(new Error('Could not read the photo')); }; fr.readAsDataURL(file); return; }
+      if (/^image\/(jpeg|png|webp)$/.test(type) && file.size > 0 && file.size <= MO_KEEP) { const fr = new FileReader(); fr.onload = function () { const u = String(fr.result || ''); if (/^data:image\/(jpeg|png|webp);base64,/.test(u)) res(u); else rej(new Error('Could not read the photo')); }; fr.onerror = function () { rej(new Error('Could not read the photo')); }; fr.readAsDataURL(file); return; }
       try {
         const url = URL.createObjectURL(file), img = new Image();
         img.onload = function () {
-          let side = 1600, q = 0.88, out = '';
+          let side = 1600, q = 0.8, out = '';
           for (let k = 0; k < 6; k++) {
             const sc = Math.min(1, side / Math.max(img.width, img.height)), c = document.createElement('canvas');
             c.width = Math.max(1, Math.round(img.width * sc)); c.height = Math.max(1, Math.round(img.height * sc));
             const x = c.getContext('2d'); x.drawImage(img, 0, 0, c.width, c.height); out = c.toDataURL('image/jpeg', q);
-            if (out.length * 0.75 <= MO_MAX) break; q = Math.max(0.6, q - 0.08); if (q <= 0.6) side = Math.round(side * 0.85);
+            if (out.length * 0.75 <= MO_AIM) break; if (q > 0.65) q = Math.round((q - 0.1) * 100) / 100; else side = Math.round(side * 0.85);
           }
           URL.revokeObjectURL(url);
-          if (!/^data:image\/jpeg;base64,/.test(out) || out.length * 0.75 > MO_MAX * 1.2) rej(new Error('Could not read the photo')); else res(out);
+          if (!/^data:image\/jpeg;base64,/.test(out) || out.length * 0.75 > MO_AIM * 2) rej(new Error('Could not read the photo')); else res(out);
         };
         img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('Could not read this photo')); }; img.src = url;
       } catch (e) { rej(e); }
@@ -3290,7 +3326,7 @@ const Sync = (function () {
   }
   async function moAddFiles(files) {
     const d = await moPhotosLoad(); let added = 0, full = false, bad = 0;
-    for (const f of files) { if (d.photos.length >= L.MODEL_PHOTOS) { full = true; break; } try { d.photos.push(await moRead(f)); added++; } catch (e) { bad++; } }
+    for (const f of files) { if (d.photos.length >= L.MODEL_PHOTOS) { full = true; break; } try { const u = await moRead(f); d.photos.push(u); const ent = moNewPid(d); d.ups.push(ent); moDraftStore(); moUpOne(ent, u); added++; } catch (e) { bad++; } }
     await moPhotosSave(); moThumbs();
     if (added) toast('📷 Photo added (' + d.photos.length + ' of ' + L.MODEL_PHOTOS + ')' + (full ? '. Only ' + L.MODEL_PHOTOS + ' photos fit' : ''));
     else if (full) toast('Only ' + L.MODEL_PHOTOS + ' photos fit in one order');
@@ -3307,7 +3343,7 @@ const Sync = (function () {
     const d = moDraftLoad(), err = m => { const b = $('#ferr'); if (b) b.textContent = m; else toast(m); };
     const c = L.modelCheck(d, today()); if (!c.ok) return err(c.error);
     moBusy = true; err('⏳ Sending…');
-    Sync.modelSave(d, d.photos.slice()).then(function () { moBusy = false; moDraftClear(); closeSheet(); tab = 'model'; toast('✓ Model order sent to Icing'); render(); }, function (e) { moBusy = false; err('⚠ Not sent: ' + (msgOf(e) || 'try again') + '. Nothing is lost, press Send again.'); });
+    moUpAll().then(function () { return Sync.modelSave(d, d.photos.slice(), d.ups.slice()); }).then(function () { moBusy = false; moDraftClear(); closeSheet(); tab = 'model'; toast('✓ Model order sent to Icing'); render(); }, function (e) { moBusy = false; err('⚠ Not sent: ' + (msgOf(e) || 'try again') + '. Nothing is lost, press Send again.'); });
   }
   function moFill() {
     Array.prototype.forEach.call(document.querySelectorAll('[data-act="mophoto"]'), function (b) {
@@ -3374,7 +3410,7 @@ const Sync = (function () {
     const act = t.dataset.act, id = t.dataset.id;
     if (act === 'monew') { moForm(); }
     else if (act === 'mopick') { const fi = document.getElementById('moFile'); if (fi) fi.click(); }
-    else if (act === 'mophdel') { const d = moDraftLoad(), i = Number(t.dataset.i); if (i >= 0 && i < d.photos.length) { d.photos.splice(i, 1); moPhotosSave(); moThumbs(); } }
+    else if (act === 'mophdel') { const d = moDraftLoad(), i = Number(t.dataset.i); if (i >= 0 && i < d.photos.length) { d.photos.splice(i, 1); const ent = d.ups.splice(i, 1)[0]; moDraftStore(); moPhotosSave(); moThumbs(); if (ent) (moUp.get(ent.id) || Promise.resolve()).then(function () { Sync.modelPhotoDel(ent.id); }); } }
     else if (act === 'mokg') { const f = document.querySelector('form[data-form="modelsave"]'); if (f) { f.elements.f_kg.value = t.dataset.kg; moDraftSave(); moPriceText(f); } }
     else if (act === 'moshop') { moShop = t.dataset.shop || 'all'; render(); }
     else if (act === 'mophoto') { const u = moImg.get(t.dataset.pid); if (u) openSheet('Photo', '<img src="' + esc(u) + '" alt="" style="width:100%;border-radius:10px"><button type="button" class="btn sec" data-act="close">Close</button>'); }
