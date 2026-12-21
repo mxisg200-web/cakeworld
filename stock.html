@@ -112,7 +112,8 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
   const kg = w => (Math.round(Number(w) * 100) / 100) + ' kg';
 
   let sb = null, pin = '', me = null, tab = 'stock', rev = 0, timer = null, lastOk = 0, offline = false, sheet = null, busy = false, search = '', atTime = '';
-  const events = new Map(), orders = new Map();
+  const events = new Map(), orders = new Map(), online = new Map();
+  let firstLoad = true;
   let resets = [], lastSeenReset = 0;
   const resetAt = t => { let r = 0; resets.forEach(x => { if (x <= t && x > r) r = x; }); return r; };
 
@@ -159,6 +160,11 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
       let changed = false;
       (d.events || []).forEach(e => { events.set(e.id, e); changed = true; });
       (d.orders || []).forEach(o => { orders.set(o.id, o); changed = true; });
+      let newOnline = false;
+      (d.online || []).forEach(n => { if (!online.has(n.id) && n.status === 'sent') newOnline = true; online.set(n.id, n); changed = true; });
+      if (newOnline && !firstLoad && me.role === 'icing') beep();
+      firstLoad = false;
+      if (tab === 'online' && !sheet) changed = true;
       rev = Math.max(rev, Number(d.rev) || 0);
       if (Array.isArray(d.resets)) { const nr = d.resets.map(x => Date.parse(x)).filter(x => !isNaN(x)); if (nr.join() !== resets.join()) { resets = nr; changed = true; } }
       if (resets.some(x => x <= Date.now() && x > lastSeenReset)) { lastSeenReset = resetAt(Date.now()); changed = true; }
@@ -170,7 +176,7 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
   document.addEventListener('visibilitychange', () => { if (!document.hidden && pin) poll(); });
 
   function logout(msg) {
-    clearTimeout(timer); pin = ''; me = null; rev = 0; events.clear(); orders.clear(); resets = []; lastSeenReset = 0; sheet = null;
+    clearTimeout(timer); pin = ''; me = null; rev = 0; events.clear(); orders.clear(); online.clear(); firstLoad = true; resets = []; lastSeenReset = 0; sheet = null;
     try { localStorage.removeItem('cwtmp_pin'); } catch (e) { }
     loginMsg = msg || ''; render();
   }
@@ -206,8 +212,10 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
     }
     const y = window.scrollY;
     let h = '<header><div><b>YMR Stock</b><div class="sub">' + esc(me.label) + ' · ' + esc(ROLE_NAME[me.role] || '') + '</div></div><button class="ghost" data-a="logout">Log out</button></header><div id="live" class="live"></div><div class="wrap" id="main">';
-    h += tab === 'stock' ? stockTab() : tab === 'orders' ? ordersTab() : historyTab();
-    h += '</div><nav class="tabs">' + [['stock', '📦', 'Stock'], ['orders', '📋', 'Orders (' + openOrders().length + ')'], ['history', '🕘', 'History']].map(t => '<button data-tab="' + t[0] + '" class="' + (tab === t[0] ? 'on' : '') + '"><span class="ic">' + t[1] + '</span>' + esc(t[2]) + '</button>').join('') + '</nav>';
+    const hasOnline = me.role === 'sales' || me.role === 'icing';
+    if (tab === 'online' && !hasOnline) tab = 'stock';
+    h += tab === 'stock' ? stockTab() : tab === 'orders' ? ordersTab() : tab === 'online' ? onlineTab() : historyTab();
+    h += '</div><nav class="tabs">' + [['stock', '📦', 'Stock']].concat(hasOnline ? [['online', '🛵', 'Online (' + sentOnline().length + ')']] : []).concat([['orders', '📋', 'Orders (' + openOrders().length + ')'], ['history', '🕘', 'History']]).map(t => '<button data-tab="' + t[0] + '" class="' + (tab === t[0] ? 'on' : '') + '"><span class="ic">' + t[1] + '</span>' + esc(t[2]) + '</button>').join('') + '</nav>';
     if (sheet) h += '<div class="sheet" data-a="sheetbg"><div class="in">' + sheet.html() + '</div></div>';
     app.innerHTML = h; liveLine();
     const s = $('#fsearch'); if (s) { s.value = search; s.oninput = () => { search = s.value; const p = s.selectionStart; render(); const s2 = $('#fsearch'); if (s2) { s2.focus(); try { s2.setSelectionRange(p, p); } catch (e) { } } }; }
@@ -262,6 +270,55 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
     const closed = Array.from(orders.values()).filter(o => o.status !== 'open').sort((a, b) => Date.parse(b.done_at) - Date.parse(a.done_at)).slice(0, 30);
     if (closed.length) h += '<details class="card"><summary>Closed orders (' + closed.length + ')</summary>' + closed.map(o => '<div class="hist"><b>' + esc(o.customer) + '</b> · ' + esc(orderWhat(o)) + '<div class="tm">' + (o.status === 'given' ? '✓ Given' : '✕ Deleted') + ' by ' + esc(o.done_by || '') + ' · ' + esc(fmtWhen(Date.parse(o.done_at))) + '</div></div>').join('') + '</details>';
     return h;
+  }
+
+  // ---- Swiggy / Zomato: Sales sends, Icing presses Ready ----
+  function sentOnline() { return Array.from(online.values()).filter(n => n.status === 'sent').sort((a, b) => a.id - b.id); }
+  const itemsText = n => (n.items || []).map(i => i.q + ' × ' + cakeName(i.f, i.s)).join('<br>');
+  function onlineCard(n, now) {
+    const sent = Date.parse(n.created_at), mins = Math.max(0, Math.floor((now - sent) / 60000));
+    const ready = n.status === 'ready';
+    let h = '<div class="card ord' + (ready ? '' : mins >= 20 ? ' late' : mins >= 10 ? ' soon' : '') + '"' + (ready ? ' style="border-left-color:var(--ok)"' : '') + '><div class="top"><span>' + esc(n.source) + (n.order_no ? ' #' + esc(n.order_no) : '') + '</span><span class="badge ' + (ready ? 's' : '') + '">' + (ready ? '✓ Ready ' + esc(fmtTime(Date.parse(n.done_at))) : 'Waiting ' + mins + ' min') + '</span></div>' +
+      '<div style="font-size:19px;font-weight:700;margin:6px 0">' + itemsText(n).split('<br>').map(esc).join('<br>') + '</div>' +
+      '<div class="muted">Sent ' + esc(fmtWhen(sent)) + ' by ' + esc(n.by_label) + (ready ? ' · Ready by ' + esc(n.done_by || '') : '') + '</div>';
+    if (!ready && me.role === 'icing') h += '<button class="btn" style="margin-top:10px;background:var(--ok)" data-a="onready" data-id="' + n.id + '">✓ Ready</button>';
+    if (!ready && me.role === 'sales') h += '<button class="btn sec" style="margin-top:10px" data-a="ondel" data-id="' + n.id + '">Delete (wrong order)</button>';
+    return h + '</div>';
+  }
+  function onlineTab() {
+    const now = Date.now(), today = dayKey(now);
+    let h = me.role === 'sales' ? '<button class="btn" data-a="onnew" style="margin-bottom:12px">🛵 New Swiggy / Zomato order</button>' : '';
+    const sent = sentOnline();
+    h += '<h2>Waiting (' + sent.length + ')</h2>' + (sent.length ? sent.map(n => onlineCard(n, now)).join('') : '<div class="card muted">No orders waiting.</div>');
+    const ready = Array.from(online.values()).filter(n => n.status === 'ready' && dayKey(Date.parse(n.done_at)) === today).sort((a, b) => b.id - a.id);
+    if (ready.length) h += '<h2>Ready today (' + ready.length + ')</h2>' + ready.map(n => onlineCard(n, now)).join('');
+    return h;
+  }
+  function onlineSheet() {
+    const d = { source: '', order_no: '', items: [{ f: '', s: '', q: '1' }], step: 1, online: true };
+    const readRows = () => { d.items.forEach((it, i) => { const q = $('#oq' + i); if (q) it.q = q.value; }); const o = $('#fono'); if (o) d.order_no = o.value; };
+    sheet = {
+      d: d, read: readRows,
+      html() {
+        if (d.step === 2) return '<h3>Check and send to Icing</h3><div class="confirm"><div class="big">' + esc(d.source) + (d.order_no.trim() ? ' #' + esc(d.order_no.trim()) : '') + '</div>' + d.items.map(i => '<div>' + esc(i.q + ' × ' + cakeName(i.f, i.s)) + '</div>').join('') + '</div>' +
+          '<div class="err" id="ferr"></div><div class="row2"><button class="btn sec" data-a="back">Back</button><button class="btn" data-a="onsave" ' + (busy ? 'disabled' : '') + '>' + (busy ? 'Sending…' : 'Send') + '</button></div>';
+        return '<h3>New Swiggy / Zomato order</h3>' + pickBtns('source', ['Swiggy', 'Zomato'], d.source) +
+          '<label class="l">Order number (if any)</label><input type="text" id="fono" maxlength="30" autocomplete="off" value="' + esc(d.order_no) + '">' +
+          d.items.map((it, i) => '<div class="card" style="margin-top:12px"><div class="place"><b>Cake ' + (i + 1) + '</b>' + (d.items.length > 1 ? '<button type="button" class="btn sec" style="width:auto;padding:6px 12px;font-size:15px" data-a="onrow" data-i="' + i + '">✕ Remove</button>' : '') + '</div>' +
+            '<select id="of' + i + '" data-i="' + i + '">' + cakeOptions(it.f) + '</select>' +
+            (isBento(it.f) ? '' : '<div style="margin-top:8px">' + pickBtns('s' + i, SIZES, it.s) + '</div>') +
+            '<label class="l">How many</label><input type="number" id="oq' + i + '" inputmode="numeric" min="1" max="99" value="' + esc(it.q) + '"></div>').join('') +
+          (d.items.length < 20 ? '<button class="btn sec" data-a="onadd">＋ Add another cake</button>' : '') +
+          '<div class="err" id="ferr"></div><div class="row2"><button class="btn sec" data-a="close">Cancel</button><button class="btn" data-a="onnext">Next</button></div>';
+      },
+      after() { d.items.forEach((it, i) => { const el = $('#of' + i); if (el) el.onchange = () => { readRows(); it.f = el.value; if (isBento(it.f)) it.s = 'Piece'; else if (it.s === 'Piece') it.s = ''; render(); }; }); }
+    };
+    render();
+  }
+  let actx = null;
+  function beep() {
+    try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); [0, 0.35].forEach(t => { const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 880; o.connect(g); g.connect(actx.destination); g.gain.setValueAtTime(0.4, actx.currentTime + t); o.start(actx.currentTime + t); o.stop(actx.currentTime + t + 0.25); }); } catch (e) { }
+    try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { }
   }
 
   function historyTab() {
@@ -361,10 +418,12 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
   function toast(m) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), 2200); }
 
   document.addEventListener('click', ev => {
+    try { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) { }
     const b = ev.target.closest('[data-tab],[data-a],[data-pick]'); if (!b) return;
     if (b.dataset.tab) { tab = b.dataset.tab; sheet = null; render(); window.scrollTo(0, 0); return; }
     if (b.dataset.pick) {
       const d = sheet && sheet.d; if (!d) return;
+      if (d.online) { sheet.read(); const m = /^s(\d+)$/.exec(b.dataset.pick); if (m) d.items[Number(m[1])].s = b.dataset.v; else d[b.dataset.pick] = b.dataset.v; render(); return; }
       if (sheet.d.kind !== undefined) readOrder(); else keepQty();
       d[b.dataset.pick] = b.dataset.v; render(); return;
     }
@@ -393,6 +452,33 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
       return;
     }
     if (a === 'neworder') { orderSheet(); return; }
+    if (a === 'onnew') { onlineSheet(); return; }
+    if (a === 'onadd') { sheet.read(); d.items.push({ f: '', s: '', q: '1' }); render(); return; }
+    if (a === 'onrow') { sheet.read(); d.items.splice(Number(b.dataset.i), 1); render(); return; }
+    if (a === 'onnext') {
+      sheet.read();
+      if (!d.source) return setErr('Choose Swiggy or Zomato');
+      for (let i = 0; i < d.items.length; i++) {
+        const it = d.items[i], q = Number(it.q); if (isBento(it.f)) it.s = 'Piece';
+        if (!it.f) return setErr('Cake ' + (i + 1) + ': choose the cake'); if (!it.s) return setErr('Cake ' + (i + 1) + ': choose the size');
+        if (!Number.isInteger(q) || q < 1 || q > 99) return setErr('Cake ' + (i + 1) + ': enter how many (1 to 99)');
+      }
+      d.step = 2; render(); return;
+    }
+    if (a === 'onsave') {
+      run('tmp_stock_online_add', { p_pin: pin, p_source: d.source, p_order_no: d.order_no.trim() || null, p_items: d.items.map(i => ({ f: i.f, s: i.s, q: Number(i.q) })) }, r => { online.set(r.online.id, r.online); sheet = null; render(); toast('✓ Sent to Icing'); poll(); });
+      return;
+    }
+    if (a === 'onready' || a === 'ondel') {
+      const n = online.get(Number(b.dataset.id)); if (!n) return;
+      const st = a === 'onready' ? 'ready' : 'deleted';
+      sheet = { d: {}, html: () => '<h3>' + (st === 'ready' ? 'Is the whole order ready?' : 'Delete this order?') + '</h3><div class="confirm"><div class="big">' + esc(n.source) + (n.order_no ? ' #' + esc(n.order_no) : '') + '</div>' + itemsText(n).split('<br>').map(esc).join('<br>') + '</div><div class="err" id="ferr"></div><div class="row2"><button class="btn sec" data-a="close">Cancel</button><button class="btn' + (st === 'deleted' ? ' bad' : '') + '" data-a="onset" data-id="' + n.id + '" data-st="' + st + '">' + (st === 'ready' ? '✓ Ready' : 'Delete') + '</button></div>' };
+      render(); return;
+    }
+    if (a === 'onset') {
+      run('tmp_stock_online_set', { p_pin: pin, p_id: Number(b.dataset.id), p_status: b.dataset.st }, r => { online.set(r.online.id, r.online); sheet = null; render(); toast(b.dataset.st === 'ready' ? '✓ Ready, Sales can see it' : 'Order deleted'); poll(); });
+      return;
+    }
     if (a === 'nextorder') {
       readOrder();
       if (d.kind === 'cake') {
