@@ -305,11 +305,60 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
   function onlineCount() {
     const days = new Map(), tot = { Swiggy: 0, Zomato: 0 };
     online.forEach(n => { if (n.status === 'deleted') return; const k = dayKey(Date.parse(n.created_at)); if (!days.has(k)) days.set(k, { t: Date.parse(n.created_at), Swiggy: 0, Zomato: 0 }); const r = days.get(k); r[n.source]++; tot[n.source]++; });
-    if (!days.size) return '';
+    const pdf = '<div class="row2" style="margin-top:12px"><input type="date" id="fpdfday" value="' + esc(pdfDay || dayKey(Date.now())) + '"><button class="btn" style="flex:0 0 auto;width:auto" data-a="pdf">📄 PDF</button></div><div class="err" id="perr"></div>';
+    if (!days.size) return '<div class="card"><h2>Order count</h2><p class="muted">No orders yet.</p>' + pdf + '</div>';
     const rows = Array.from(days.values()).sort((a, b) => b.t - a.t);
     return '<div class="card"><h2>Order count</h2><table><tr><th style="text-align:left">Day</th><th>Swiggy</th><th>Zomato</th><th class="t">Total</th></tr>' +
       rows.map(r => '<tr><td class="n">' + esc(fmtDay(r.t)) + '</td><td>' + r.Swiggy + '</td><td>' + r.Zomato + '</td><td class="t">' + (r.Swiggy + r.Zomato) + '</td></tr>').join('') +
-      '<tr class="sum"><td class="n">All days</td><td>' + tot.Swiggy + '</td><td>' + tot.Zomato + '</td><td class="t">' + (tot.Swiggy + tot.Zomato) + '</td></tr></table></div>';
+      '<tr class="sum"><td class="n">All days</td><td>' + tot.Swiggy + '</td><td>' + tot.Zomato + '</td><td class="t">' + (tot.Swiggy + tot.Zomato) + '</td></tr></table>' + pdf + '</div>';
+  }
+  // Daily PDF of Swiggy / Zomato orders (made on the phone), shared to WhatsApp etc.
+  let pdfDay = '';
+  function loadPdfLib() {
+    if (window.jspdf && window.jspdf.jsPDF) return Promise.resolve(window.jspdf.jsPDF);
+    return new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js'; sc.onload = () => window.jspdf ? ok(window.jspdf.jsPDF) : no(new Error('x')); sc.onerror = () => no(new Error('x')); document.head.appendChild(sc); });
+  }
+  async function makePdf(day) {
+    const list = Array.from(online.values()).filter(n => n.status !== 'deleted' && dayKey(Date.parse(n.created_at)) === day).sort((a, b) => a.id - b.id);
+    const JsPDF = await loadPdfLib();
+    const doc = new JsPDF({ unit: 'mm', format: 'a4' }), W = 210, L = 12;
+    const nice = new Date(day + 'T12:00:00+05:30').toLocaleDateString('en-IN', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    let y = 16;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text('Cake World YMR - Swiggy / Zomato orders', L, y); y += 7;
+    doc.setFontSize(12); doc.setFont('helvetica', 'normal'); doc.text(nice, L, y); y += 8;
+    const cols = [[L, 'No.'], [L + 10, 'Sent'], [L + 28, 'From'], [L + 48, 'Order no.'], [L + 76, 'Cakes'], [L + 150, 'Status']];
+    const head = () => { doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); cols.forEach(c => doc.text(c[1], c[0], y)); y += 2; doc.line(L, y, W - L, y); y += 5; doc.setFont('helvetica', 'normal'); };
+    head();
+    const tot = { Swiggy: 0, Zomato: 0 };
+    list.forEach((n, i) => {
+      tot[n.source]++;
+      const items = (n.items || []).map(it => it.q + ' x ' + cakeName(it.f, it.s));
+      const lines = []; items.forEach(t => doc.splitTextToSize(t, 72).forEach(x => lines.push(x)));
+      const st = n.status === 'ready' ? 'Ready ' + fmtTime(Date.parse(n.done_at)) : 'Waiting';
+      const h = Math.max(lines.length, 2) * 5 + 3;
+      if (y + h > 280) { doc.addPage(); y = 16; head(); }
+      doc.text(String(i + 1), cols[0][0], y); doc.text(fmtTime(Date.parse(n.created_at)), cols[1][0], y); doc.text(n.source, cols[2][0], y);
+      doc.text(n.order_no ? String(n.order_no).slice(0, 14) : '-', cols[3][0], y); doc.text(lines, cols[4][0], y); doc.text(st, cols[5][0], y);
+      doc.setFontSize(8.5); doc.text('By ' + n.by_label + (n.status === 'ready' ? ' / ' + (n.done_by || '') : ''), cols[5][0], y + 5); doc.setFontSize(10.5);
+      y += h; doc.setDrawColor(220); doc.line(L, y - 3, W - L, y - 3); doc.setDrawColor(0);
+    });
+    if (!list.length) { doc.text('No orders on this day.', L, y); y += 8; }
+    if (y + 26 > 285) { doc.addPage(); y = 20; }
+    y += 4; doc.setFont('helvetica', 'bold'); doc.setFontSize(13);
+    doc.text('Swiggy orders: ' + tot.Swiggy, L, y); y += 7; doc.text('Zomato orders: ' + tot.Zomato, L, y); y += 7; doc.text('Total orders: ' + (tot.Swiggy + tot.Zomato), L, y);
+    return { blob: doc.output('blob'), name: 'YMR-Swiggy-Zomato-' + day + '.pdf' };
+  }
+  async function pdfShare(day) {
+    const e = $('#perr'); if (e) e.textContent = 'Making the PDF…';
+    let out;
+    try { out = await makePdf(day); } catch (x) { const e2 = $('#perr'); if (e2) e2.textContent = 'Could not make the PDF. Check the internet and try again.'; return; }
+    const e3 = $('#perr'); if (e3) e3.textContent = '';
+    try {
+      const file = new File([out.blob], out.name, { type: 'application/pdf' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: out.name }); return; }
+    } catch (x) { if (x && x.name === 'AbortError') return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(out.blob); a.download = out.name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    toast('PDF saved to the phone');
   }
   function onlineSheet() {
     const d = { source: '', order_no: '', items: [{ f: '', s: '', q: '1' }], step: 1, online: true };
@@ -500,6 +549,7 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
     }
     if (a === 'neworder') { orderSheet(); return; }
     if (a === 'onnew') { onlineSheet(); return; }
+    if (a === 'pdf') { const f = $('#fpdfday'); pdfDay = f && f.value ? f.value : dayKey(Date.now()); pdfShare(pdfDay); return; }
     if (a === 'calltest') { const fc = $('#fcall'); if (fc) { try { localStorage.setItem('cwtmp_callname', fc.value.trim()); } catch (e) { } } announce('Zomato'); return; }
     if (a === 'onadd') { sheet.read(); d.items.push({ f: '', s: '', q: '1' }); render(); return; }
     if (a === 'onrow') { sheet.read(); d.items.splice(Number(b.dataset.i), 1); render(); return; }
