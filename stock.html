@@ -145,8 +145,9 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
     return out;
   }
   function sortedEvents() { return Array.from(events.values()).sort((a, b) => a.id - b.id); }
+  function liveEvents() { return sortedEvents().filter(e => !e.deleted); }
   function current(place, flavour, size, code) {
-    let q = 0; const r0 = resetAt(Date.now()); sortedEvents().forEach(e => { if (Date.parse(e.at) >= r0 && e.place === place && e.flavour === flavour && e.size === size && e.code === code) q = e.after_qty; }); return q;
+    let q = 0; const r0 = resetAt(Date.now()); liveEvents().forEach(e => { if (Date.parse(e.at) >= r0 && e.place === place && e.flavour === flavour && e.size === size && e.code === code) q = e.after_qty; }); return q;
   }
 
   // ---- server feed ----
@@ -246,7 +247,7 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
     return h;
   }
   function stockTab() {
-    const st = stockAt(sortedEvents());
+    const st = stockAt(liveEvents());
     let h = '';
     if (me.role === 'store') h += '<button class="btn" data-a="count" style="margin-bottom:12px">＋ Add or recount cakes</button>';
     const r0 = resetAt(Date.now());
@@ -269,7 +270,7 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
       h += '<div class="card ord' + cls + '"><div class="top"><span>' + esc(fmtWhen(due)) + '</span><span class="badge ' + (o.place === 'vehicle' ? 'v' : 's') + '">' + (o.place === 'vehicle' ? '🚚 Vehicle' : '🏬 Store room') + '</span></div>' +
         '<div style="font-size:17px;margin:6px 0 2px">👤 <b>' + esc(o.customer) + '</b></div><div style="font-size:17px">' + esc(orderWhat(o)) + '</div>' +
         '<div class="muted">Added by ' + esc(o.by_label) + ' · ' + esc(fmtWhen(Date.parse(o.created_at))) + (due < now ? ' · <b style="color:var(--bad)">Time passed</b>' : '') + '</div>' +
-        (can ? '<div class="row2" style="margin-top:10px"><button class="btn" data-a="given" data-id="' + o.id + '">✓ Given</button><button class="btn sec" data-a="delorder" data-id="' + o.id + '">Delete</button></div>' : '') + '</div>';
+        (can ? '<div class="row2" style="margin-top:10px"><button class="btn" data-a="given" data-id="' + o.id + '">✓ Given</button><button class="btn sec" data-a="delorder" data-id="' + o.id + '">Delete</button></div>' : me.role === 'icing' ? '<button class="btn sec" style="margin-top:10px" data-a="delorder" data-id="' + o.id + '">Delete (wrong entry)</button>' : '') + '</div>';
     });
     const closed = Array.from(orders.values()).filter(o => o.status !== 'open').sort((a, b) => Date.parse(b.done_at) - Date.parse(a.done_at)).slice(0, 30);
     if (closed.length) h += '<details class="card"><summary>Closed orders (' + closed.length + ')</summary>' + closed.map(o => '<div class="hist"><b>' + esc(o.customer) + '</b> · ' + esc(orderWhat(o)) + '<div class="tm">' + (o.status === 'given' ? '✓ Given' : '✕ Deleted') + ' by ' + esc(o.done_by || '') + ' · ' + esc(fmtWhen(Date.parse(o.done_at))) + '</div></div>').join('') + '</details>';
@@ -286,6 +287,7 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
       '<div style="font-size:19px;font-weight:700;margin:6px 0">' + itemsText(n).split('<br>').map(esc).join('<br>') + '</div>' +
       '<div class="muted">Sent ' + esc(fmtWhen(sent)) + ' by ' + esc(n.by_label) + (ready ? ' · Ready by ' + esc(n.done_by || '') : '') + '</div>';
     if (!ready && me.role === 'icing') h += '<button class="btn" style="margin-top:10px;background:var(--ok)" data-a="onready" data-id="' + n.id + '">✓ Ready</button>';
+    if (me.role === 'icing') h += '<button class="btn sec" style="margin-top:8px" data-a="ondel" data-id="' + n.id + '">Delete (wrong entry)</button>';
     if (!ready && me.role === 'sales') h += '<button class="btn sec" style="margin-top:10px" data-a="ondel" data-id="' + n.id + '">Delete (wrong order)</button>';
     return h + '</div>';
   }
@@ -353,7 +355,7 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
       (atTime ? '<button class="btn sec" data-a="atclear" style="margin-top:8px">Back to now</button>' : '') + '</div>';
     if (atTime) {
       const t = Date.parse(atTime + ':00+05:30');
-      const st = stockAt(evs, t);
+      const st = stockAt(evs.filter(e => !e.deleted), t);
       return h + '<p class="muted">Stock on ' + esc(fmtWhen(t)) + '</p>' + placeTable('vehicle', st.vehicle, false) + placeTable('store', st.store, false);
     }
     h += '<h2>Every count, newest first</h2>';
@@ -365,7 +367,8 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
       const d = fmtDay(Date.parse(e.at));
       if (d !== lastDay) { h += '<div class="day">' + esc(d) + '</div>'; lastDay = d; }
       const what = e.action === 'add' ? '<b>Added ' + e.qty + '</b> (' + e.before_qty + ' → ' + e.after_qty + ')' : '<b>Recount: ' + e.after_qty + '</b> (was ' + e.before_qty + ')';
-      h += '<div class="hist">' + esc(cakeName(e.flavour, e.size)) + ' · code <b>' + esc(e.code) + '</b> · ' + esc(PLACE_NAME[e.place]) + '<br>' + what + '<div class="tm">' + esc(fmtTime(Date.parse(e.at))) + ' · ' + esc(e.by_label) + '</div></div>';
+      h += '<div class="hist"' + (e.deleted ? ' style="opacity:.55"' : '') + '><div' + (e.deleted ? ' style="text-decoration:line-through"' : '') + '>' + esc(cakeName(e.flavour, e.size)) + ' · code <b>' + esc(e.code) + '</b> · ' + esc(PLACE_NAME[e.place]) + '<br>' + what + '</div><div class="tm">' + esc(fmtTime(Date.parse(e.at))) + ' · ' + esc(e.by_label) + (e.deleted ? ' · <b style="color:var(--bad)">Deleted by ' + esc(e.deleted_by || '') + '</b>' : '') + '</div>' +
+        (!e.deleted && me.role === 'icing' ? '<button class="btn sec" style="width:auto;padding:6px 14px;font-size:15px;margin-top:6px" data-a="evdel" data-id="' + e.id + '">Delete</button>' : '') + '</div>';
     });
     return h;
   }
@@ -525,6 +528,12 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
       });
       return;
     }
+    if (a === 'evdel') {
+      const e = events.get(Number(b.dataset.id)); if (!e) return;
+      sheet = { d: {}, html: () => '<h3>Delete this entry?</h3><div class="confirm">' + esc(PLACE_NAME[e.place]) + '<div class="big">' + esc(cakeName(e.flavour, e.size)) + ' · code ' + esc(e.code) + '</div>' + (e.action === 'add' ? 'Added ' + e.qty : 'Recount ' + e.qty) + ' · ' + esc(fmtWhen(Date.parse(e.at))) + '</div><p class="muted">The stock will be worked out again without it.</p><div class="err" id="ferr"></div><div class="row2"><button class="btn sec" data-a="close">Cancel</button><button class="btn bad" data-a="evdelok" data-id="' + e.id + '">' + (busy ? 'Deleting…' : 'Delete') + '</button></div>' };
+      render(); return;
+    }
+    if (a === 'evdelok') { run('tmp_stock_event_delete', { p_pin: pin, p_id: Number(b.dataset.id) }, () => { sheet = null; render(); toast('Entry deleted'); poll(); }); return; }
     if (a === 'given' || a === 'delorder') {
       const o = orders.get(Number(b.dataset.id)); if (!o) return;
       const st = a === 'given' ? 'given' : 'deleted';
