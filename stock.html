@@ -113,6 +113,8 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
 
   let sb = null, pin = '', me = null, tab = 'stock', rev = 0, timer = null, lastOk = 0, offline = false, sheet = null, busy = false, search = '', atTime = '';
   const events = new Map(), orders = new Map();
+  let resets = [], lastSeenReset = 0;
+  const resetAt = t => { let r = 0; resets.forEach(x => { if (x <= t && x > r) r = x; }); return r; };
 
   function client() {
     if (sb) return sb;
@@ -128,9 +130,10 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
 
   // ---- stock maths (pure) ----
   const keyOf = e => e.place + '|' + e.flavour + '|' + e.size + '|' + e.code;
+  // A season reset (end of 27 Dec) starts the count again from 0; older counts stay in History.
   function stockAt(evs, until) {
-    const cur = new Map();
-    evs.forEach(e => { if (until && Date.parse(e.at) > until) return; cur.set(keyOf(e), e); });
+    const t = until || Date.now(), r0 = resetAt(t), cur = new Map();
+    evs.forEach(e => { const at = Date.parse(e.at); if (at > t || at < r0) return; cur.set(keyOf(e), e); });
     const out = { vehicle: new Map(), store: new Map() };
     cur.forEach(e => {
       if (!out[e.place]) return;
@@ -142,7 +145,7 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
   }
   function sortedEvents() { return Array.from(events.values()).sort((a, b) => a.id - b.id); }
   function current(place, flavour, size, code) {
-    let q = 0; sortedEvents().forEach(e => { if (e.place === place && e.flavour === flavour && e.size === size && e.code === code) q = e.after_qty; }); return q;
+    let q = 0; const r0 = resetAt(Date.now()); sortedEvents().forEach(e => { if (Date.parse(e.at) >= r0 && e.place === place && e.flavour === flavour && e.size === size && e.code === code) q = e.after_qty; }); return q;
   }
 
   // ---- server feed ----
@@ -157,6 +160,8 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
       (d.events || []).forEach(e => { events.set(e.id, e); changed = true; });
       (d.orders || []).forEach(o => { orders.set(o.id, o); changed = true; });
       rev = Math.max(rev, Number(d.rev) || 0);
+      if (Array.isArray(d.resets)) { const nr = d.resets.map(x => Date.parse(x)).filter(x => !isNaN(x)); if (nr.join() !== resets.join()) { resets = nr; changed = true; } }
+      if (resets.some(x => x <= Date.now() && x > lastSeenReset)) { lastSeenReset = resetAt(Date.now()); changed = true; }
       const wasOff = offline; offline = false; lastOk = Date.now();
       if (changed || wasOff || !$('#main')) render(); else liveLine();
     } catch (e) { offline = true; if (!me) render(); else liveLine(); }
@@ -165,7 +170,7 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
   document.addEventListener('visibilitychange', () => { if (!document.hidden && pin) poll(); });
 
   function logout(msg) {
-    clearTimeout(timer); pin = ''; me = null; rev = 0; events.clear(); orders.clear(); sheet = null;
+    clearTimeout(timer); pin = ''; me = null; rev = 0; events.clear(); orders.clear(); resets = []; lastSeenReset = 0; sheet = null;
     try { localStorage.removeItem('cwtmp_pin'); } catch (e) { }
     loginMsg = msg || ''; render();
   }
@@ -232,6 +237,8 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
     const st = stockAt(sortedEvents());
     let h = '';
     if (me.role === 'store') h += '<button class="btn" data-a="count" style="margin-bottom:12px">＋ Add or recount cakes</button>';
+    const r0 = resetAt(Date.now());
+    if (r0) h += '<p class="muted">New season count since ' + esc(fmtWhen(r0)) + '. Older counts are in History.</p>';
     h += '<input type="text" class="search" id="fsearch" placeholder="🔍 Find a cake" autocomplete="off">';
     h += placeTable('vehicle', st.vehicle, me.role === 'store') + placeTable('store', st.store, me.role === 'store');
     if (me.role === 'store') h += '<p class="muted">Tap a cake row to add or recount it.</p>';
@@ -269,7 +276,9 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
     h += '<h2>Every count, newest first</h2>';
     if (!evs.length) return h + '<p class="muted">Nothing yet.</p>';
     let lastDay = '';
+    const marks = resets.filter(x => x <= Date.now()).sort((a, b) => b - a);
     evs.slice().reverse().slice(0, 400).forEach(e => {
+      while (marks.length && Date.parse(e.at) < marks[0]) { h += '<div class="day" style="color:var(--ok)">— New season count started ' + esc(fmtWhen(marks.shift())) + ' —</div>'; lastDay = ''; }
       const d = fmtDay(Date.parse(e.at));
       if (d !== lastDay) { h += '<div class="day">' + esc(d) + '</div>'; lastDay = d; }
       const what = e.action === 'add' ? '<b>Added ' + e.qty + '</b> (' + e.before_qty + ' → ' + e.after_qty + ')' : '<b>Recount: ' + e.after_qty + '</b> (was ' + e.before_qty + ')';
