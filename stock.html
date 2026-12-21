@@ -296,7 +296,17 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
     h += '<h2>Waiting (' + sent.length + ')</h2>' + (sent.length ? sent.map(n => onlineCard(n, now)).join('') : '<div class="card muted">No orders waiting.</div>');
     const ready = Array.from(online.values()).filter(n => n.status === 'ready' && dayKey(Date.parse(n.done_at)) === today).sort((a, b) => b.id - a.id);
     if (ready.length) h += '<h2>Ready today (' + ready.length + ')</h2>' + ready.map(n => onlineCard(n, now)).join('');
-    return h;
+    return h + onlineCount();
+  }
+  // How many Swiggy and Zomato orders came, day by day (deleted orders are not counted)
+  function onlineCount() {
+    const days = new Map(), tot = { Swiggy: 0, Zomato: 0 };
+    online.forEach(n => { if (n.status === 'deleted') return; const k = dayKey(Date.parse(n.created_at)); if (!days.has(k)) days.set(k, { t: Date.parse(n.created_at), Swiggy: 0, Zomato: 0 }); const r = days.get(k); r[n.source]++; tot[n.source]++; });
+    if (!days.size) return '';
+    const rows = Array.from(days.values()).sort((a, b) => b.t - a.t);
+    return '<div class="card"><h2>Order count</h2><table><tr><th style="text-align:left">Day</th><th>Swiggy</th><th>Zomato</th><th class="t">Total</th></tr>' +
+      rows.map(r => '<tr><td class="n">' + esc(fmtDay(r.t)) + '</td><td>' + r.Swiggy + '</td><td>' + r.Zomato + '</td><td class="t">' + (r.Swiggy + r.Zomato) + '</td></tr>').join('') +
+      '<tr class="sum"><td class="n">All days</td><td>' + tot.Swiggy + '</td><td>' + tot.Zomato + '</td><td class="t">' + (tot.Swiggy + tot.Zomato) + '</td></tr></table></div>';
   }
   function onlineSheet() {
     const d = { source: '', order_no: '', items: [{ f: '', s: '', q: '1' }], step: 1, online: true };
