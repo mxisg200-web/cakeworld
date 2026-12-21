@@ -317,8 +317,8 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
   }
   let actx = null;
   function beep() {
-    try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); [0, 0.35].forEach(t => { const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 880; o.connect(g); g.connect(actx.destination); g.gain.setValueAtTime(0.4, actx.currentTime + t); o.start(actx.currentTime + t); o.stop(actx.currentTime + t + 0.25); }); } catch (e) { }
-    try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { }
+    try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); [0, 0.45, 0.9, 1.6, 2.05, 2.5].forEach((t, i) => { const o = actx.createOscillator(), g = actx.createGain(); o.type = 'square'; o.frequency.value = i % 2 ? 1320 : 990; o.connect(g); g.connect(actx.destination); g.gain.setValueAtTime(1, actx.currentTime + t); o.start(actx.currentTime + t); o.stop(actx.currentTime + t + 0.35); }); } catch (e) { }
+    try { if (navigator.vibrate) navigator.vibrate([400, 150, 400, 150, 400]); } catch (e) { }
   }
 
   function historyTab() {
