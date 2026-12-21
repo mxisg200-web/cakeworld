@@ -161,8 +161,11 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
       (d.events || []).forEach(e => { events.set(e.id, e); changed = true; });
       (d.orders || []).forEach(o => { orders.set(o.id, o); changed = true; });
       let newOnline = false;
-      (d.online || []).forEach(n => { if (!online.has(n.id) && n.status === 'sent') newOnline = true; online.set(n.id, n); changed = true; });
+      let nowReady = false;
+      (d.online || []).forEach(n => { const old = online.get(n.id); if (!old && n.status === 'sent') newOnline = true; if (old && old.status === 'sent' && n.status === 'ready') nowReady = true; online.set(n.id, n); changed = true; });
       if (newOnline && !firstLoad && me.role === 'icing') beep();
+      if (nowReady && !firstLoad && me.role === 'sales') { bell(); toast('🛵 Order is Ready'); }
+      keepAwake();
       firstLoad = false;
       if (tab === 'online' && !sheet) changed = true;
       rev = Math.max(rev, Number(d.rev) || 0);
@@ -176,6 +179,7 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
   document.addEventListener('visibilitychange', () => { if (!document.hidden && pin) poll(); });
 
   function logout(msg) {
+    try { if (wlock) wlock.release(); } catch (e) { } wlock = null;
     clearTimeout(timer); pin = ''; me = null; rev = 0; events.clear(); orders.clear(); online.clear(); firstLoad = true; resets = []; lastSeenReset = 0; sheet = null;
     try { localStorage.removeItem('cwtmp_pin'); } catch (e) { }
     loginMsg = msg || ''; render();
@@ -315,6 +319,18 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
     };
     render();
   }
+  // Sales: a ringing bell when Icing marks an order Ready
+  function bell() {
+    try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); [0, 0.5, 1.0, 1.5].forEach(t => [[1760, 1], [3520, 0.4]].forEach(p => { const o = actx.createOscillator(), g = actx.createGain(); o.type = 'sine'; o.frequency.value = p[0]; o.connect(g); g.connect(actx.destination); const b = actx.currentTime + t; g.gain.setValueAtTime(0.0001, b); g.gain.exponentialRampToValueAtTime(p[1], b + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, b + 0.45); o.start(b); o.stop(b + 0.47); })); } catch (e) { }
+    try { if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]); } catch (e) { }
+  }
+  // Keep the screen on while the page is open
+  let wlock = null;
+  function keepAwake() {
+    try { if (pin && navigator.wakeLock && !wlock && !document.hidden) navigator.wakeLock.request('screen').then(l => { wlock = l; l.addEventListener('release', () => { wlock = null; }); }).catch(() => { }); } catch (e) { }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(); });
+  document.addEventListener('click', keepAwake);
   let actx = null;
   function beep() {
     try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); [0, 0.45, 0.9, 1.6, 2.05, 2.5].forEach((t, i) => { const o = actx.createOscillator(), g = actx.createGain(); o.type = 'square'; o.frequency.value = i % 2 ? 1320 : 990; o.connect(g); g.connect(actx.destination); g.gain.setValueAtTime(1, actx.currentTime + t); o.start(actx.currentTime + t); o.stop(actx.currentTime + t + 0.35); }); } catch (e) { }
