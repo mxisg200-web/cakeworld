@@ -161,10 +161,10 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
       let changed = false;
       (d.events || []).forEach(e => { events.set(e.id, e); changed = true; });
       (d.orders || []).forEach(o => { orders.set(o.id, o); changed = true; });
-      let newOnline = false;
+      let newOnline = null;
       let nowReady = false;
-      (d.online || []).forEach(n => { const old = online.get(n.id); if (!old && n.status === 'sent') newOnline = true; if (old && old.status === 'sent' && n.status === 'ready') nowReady = true; online.set(n.id, n); changed = true; });
-      if (newOnline && !firstLoad && me.role === 'icing') beep();
+      (d.online || []).forEach(n => { const old = online.get(n.id); if (!old && n.status === 'sent') newOnline = n; if (old && old.status === 'sent' && n.status === 'ready') nowReady = true; online.set(n.id, n); changed = true; });
+      if (newOnline && !firstLoad && me.role === 'icing') announce(newOnline.source);
       if (nowReady && !firstLoad && me.role === 'sales') { bell(); toast('🛵 Order is Ready'); }
       keepAwake();
       firstLoad = false;
@@ -225,6 +225,7 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
     app.innerHTML = h; liveLine();
     const s = $('#fsearch'); if (s) { s.value = search; s.oninput = () => { search = s.value; const p = s.selectionStart; render(); const s2 = $('#fsearch'); if (s2) { s2.focus(); try { s2.setSelectionRange(p, p); } catch (e) { } } }; }
     const at = $('#fat'); if (at) at.onchange = () => { atTime = at.value; render(); };
+    const fc = $('#fcall'); if (fc) fc.onchange = () => { try { localStorage.setItem('cwtmp_callname', fc.value.trim()); } catch (e) { } };
     if (sheet && sheet.after) sheet.after();
     window.scrollTo(0, y);
   }
@@ -294,6 +295,7 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
   function onlineTab() {
     const now = Date.now(), today = dayKey(now);
     let h = me.role === 'sales' ? '<button class="btn" data-a="onnew" style="margin-bottom:12px">🛵 New Swiggy / Zomato order</button>' : '';
+    if (me.role === 'icing') h += '<div class="card"><label class="l" style="margin-top:0">Name to call for a new order</label><div class="row2"><input type="text" id="fcall" maxlength="30" autocomplete="off" value="' + esc(callName()) + '"><button class="btn sec" style="flex:0 0 auto;width:auto" data-a="calltest">🔊 Test</button></div></div>';
     const sent = sentOnline();
     h += '<h2>Waiting (' + sent.length + ')</h2>' + (sent.length ? sent.map(n => onlineCard(n, now)).join('') : '<div class="card muted">No orders waiting.</div>');
     const ready = Array.from(online.values()).filter(n => n.status === 'ready' && dayKey(Date.parse(n.done_at)) === today).sort((a, b) => b.id - a.id);
@@ -344,10 +346,27 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
   document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(); });
   document.addEventListener('click', keepAwake);
   let actx = null;
-  function beep() {
-    try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); [0, 0.45, 0.9, 1.6, 2.05, 2.5].forEach((t, i) => { const o = actx.createOscillator(), g = actx.createGain(); o.type = 'square'; o.frequency.value = i % 2 ? 1320 : 990; o.connect(g); g.connect(actx.destination); g.gain.setValueAtTime(1, actx.currentTime + t); o.start(actx.currentTime + t); o.stop(actx.currentTime + t + 0.35); }); } catch (e) { }
-    try { if (navigator.vibrate) navigator.vibrate([400, 150, 400, 150, 400]); } catch (e) { }
+  // Icing: says the new order out loud (English voice); a soft chime if the phone has no voice
+  const callName = () => { try { const v = localStorage.getItem('cwtmp_callname'); return v === null ? 'Najeebulla' : v; } catch (e) { return 'Najeebulla'; } };
+  function chimeSoft() {
+    try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); [[880, 0], [1318, 0.3], [880, 1.0], [1318, 1.3]].forEach(p => { const o = actx.createOscillator(), g = actx.createGain(); o.type = 'sine'; o.frequency.value = p[0]; o.connect(g); g.connect(actx.destination); const b = actx.currentTime + p[1]; g.gain.setValueAtTime(0.0001, b); g.gain.exponentialRampToValueAtTime(0.3, b + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, b + 0.7); o.start(b); o.stop(b + 0.75); }); } catch (e) { }
   }
+  try { if (window.speechSynthesis && window.speechSynthesis.getVoices) window.speechSynthesis.getVoices(); } catch (e) { }
+  function announce(src) {
+    try { if (navigator.vibrate) navigator.vibrate([400, 150, 400, 150, 400]); } catch (e) { }
+    const nm = String(callName() || '').trim();
+    try {
+      const ss = window.speechSynthesis;
+      if (!ss || typeof SpeechSynthesisUtterance === 'undefined') { chimeSoft(); return; }
+      ss.cancel();
+      const vs = ss.getVoices ? ss.getVoices() : [], hi = vs.find(x => /^hi/i.test(x.lang)), en = vs.find(x => /en[-_]IN/i.test(x.lang)) || vs.find(x => /^en/i.test(x.lang));
+      // Hindi line when the phone has a Hindi voice (or we can't tell yet); English otherwise
+      const useHi = !!hi || !vs.length || !en;
+      const text = useHi ? ({ Swiggy: 'स्विगी', Zomato: 'ज़ोमैटो' }[src] || src) + ' का ऑर्डर आया है' + (nm ? ', ' + nm : '') + '।' : 'New ' + src + ' order' + (nm ? ', ' + nm : '') + '.';
+      [0, 1].forEach(() => { const u = new SpeechSynthesisUtterance(text); u.lang = useHi ? (hi ? hi.lang : 'hi-IN') : en.lang; const v = useHi ? hi : en; if (v) u.voice = v; u.volume = 1; u.rate = 0.9; ss.speak(u); });
+    } catch (e) { chimeSoft(); }
+  }
+
 
   function historyTab() {
     const evs = sortedEvents();
@@ -482,6 +501,7 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
     }
     if (a === 'neworder') { orderSheet(); return; }
     if (a === 'onnew') { onlineSheet(); return; }
+    if (a === 'calltest') { const fc = $('#fcall'); if (fc) { try { localStorage.setItem('cwtmp_callname', fc.value.trim()); } catch (e) { } } announce('Zomato'); return; }
     if (a === 'onadd') { sheet.read(); d.items.push({ f: '', s: '', q: '1' }); render(); return; }
     if (a === 'onrow') { sheet.read(); d.items.splice(Number(b.dataset.i), 1); render(); return; }
     if (a === 'onnext') {
