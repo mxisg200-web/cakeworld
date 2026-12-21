@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YMR Stock · Cake World</title>
+<meta name="theme-color" content="#8E3B46">
+<meta name="robots" content="noindex">
+<link rel="icon" href="icon-192.png">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<style>
+:root{--bg:#F6F1EC;--card:#fff;--ink:#2B1B17;--mut:#7A6A63;--pri:#8E3B46;--pri2:#F3E1DC;--line:#EADFD7;--ok:#2E7D4F;--okbg:#E4F3EA;--bad:#C0392B;--badbg:#FBE4E1;--warn:#9A6200;--warnbg:#FFF0D2;color-scheme:light}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+#app{max-width:620px;margin:0 auto;min-height:100vh;padding-bottom:90px}
+header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;background:var(--pri);color:#fff;position:sticky;top:0;z-index:5}
+header b{font-size:17px}
+header .sub{font-size:12.5px;opacity:.9}
+.ghost{background:rgba(255,255,255,.18);border:0;color:#fff;border-radius:10px;padding:8px 12px;font-weight:600}
+.live{font-size:12.5px;padding:6px 14px;color:var(--mut);background:#fff;border-bottom:1px solid var(--line)}
+.live.off{color:var(--bad);background:var(--badbg)}
+.wrap{padding:12px 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:0 0 12px}
+h2{font-size:18px;margin:4px 0 10px}
+.btn{display:block;width:100%;border:0;border-radius:12px;padding:14px;font-weight:700;background:var(--pri);color:#fff;font-size:17px}
+.btn.sec{background:#fff;color:var(--pri);border:1.5px solid var(--pri)}
+.btn.bad{background:var(--bad)}
+.btn:disabled{opacity:.5}
+.row2{display:flex;gap:10px}.row2>*{flex:1}
+label.l{display:block;font-weight:700;font-size:14px;margin:12px 0 6px}
+input[type=text],input[type=number],input[type=password],input[type=date],input[type=time],input[type=datetime-local],select{width:100%;height:48px;border:1.5px solid var(--line);border-radius:12px;padding:0 12px;background:#fff;font-size:17px}
+.pick{display:flex;gap:8px;flex-wrap:wrap}
+.pick button{flex:1;min-width:60px;padding:12px 6px;border:1.5px solid var(--line);border-radius:12px;background:#fff;font-weight:700;font-size:17px}
+.pick button.on{background:var(--pri);border-color:var(--pri);color:#fff}
+.pick.code button{font-size:22px}
+table{width:100%;border-collapse:collapse;font-size:19px}
+th,td{padding:10px 4px;border-bottom:1px solid var(--line);text-align:center}
+th{font-size:16px;color:var(--ink);font-weight:800;background:#F4ECE6}
+td.n{text-align:left;font-weight:600}
+td.n small{display:block;color:var(--mut);font-weight:600;font-size:15px}
+td.z{color:#D9CCC5;font-weight:400}
+td{font-weight:800}
+td.t,th.t{font-weight:800;background:var(--pri2)}
+tr.tap td{cursor:pointer}
+tr.sum td{font-weight:800;border-top:2px solid var(--ink)}
+.place{display:flex;align-items:center;justify-content:space-between;margin:0 0 6px}
+.place h2{margin:0}
+.muted{color:var(--mut);font-size:14px}
+.err{color:var(--bad);font-weight:600;min-height:1.4em;margin:8px 0}
+.tabs{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid var(--line);z-index:6}
+.tabs button{flex:1;border:0;background:#fff;padding:12px 4px 14px;font-weight:700;color:var(--mut);font-size:15px}
+.tabs button.on{color:var(--pri);box-shadow:inset 0 3px 0 var(--pri)}
+.tabs .ic{display:block;font-size:20px}
+.ord{border-left:5px solid var(--pri)}
+.ord.soon{border-left-color:var(--warn);background:var(--warnbg)}
+.ord.late{border-left-color:var(--bad);background:var(--badbg)}
+.ord .top{display:flex;justify-content:space-between;gap:8px;font-weight:800;font-size:17px}
+.badge{display:inline-block;padding:2px 10px;border-radius:20px;font-size:13px;font-weight:700;background:var(--pri2);color:var(--pri)}
+.badge.v{background:#E3EEFB;color:#1F5FA8}.badge.s{background:var(--okbg);color:var(--ok)}
+.hist{padding:10px 0;border-bottom:1px solid var(--line);font-size:17px}
+.hist .tm{color:var(--mut);font-size:13px}
+.day{font-weight:800;color:var(--pri);margin:14px 0 2px;font-size:14px;text-transform:uppercase}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:20;display:flex;align-items:flex-end;justify-content:center}
+.sheet .in{background:#fff;width:100%;max-width:620px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px 16px 24px}
+.sheet h3{margin:0 0 6px;font-size:19px}
+.confirm{font-size:19px;font-weight:700;background:var(--pri2);border-radius:12px;padding:14px;margin:10px 0}
+.confirm .big{font-size:26px}
+.login{max-width:380px;margin:60px auto;padding:0 18px;text-align:center}
+.login .logo{font-size:52px}
+.closed{background:var(--badbg);color:var(--bad);font-weight:700;border-radius:12px;padding:14px}
+.toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;z-index:30;font-weight:600}
+input.search{height:44px;margin:0 0 10px}
+details summary{font-weight:700;color:var(--pri);padding:8px 0}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+// YMR temporary stock page. Talks to the server only through the tmp_stock_* functions; it can't see anything else.
+(function () {
+  'use strict';
+  const SB_URL = 'https://oqycumfgylmlyhqfzrok.supabase.co';
+  const SB_KEY = 'sb_publishable_Hlfh5w-rbensD8I6sYyh9g_DhnZzb7o';
+  const TZ = 'Asia/Kolkata';
+  const POLL_MS = 4000;
+  const MENU = [
+    { cat: 'Special Cakes', items: ['Chocolate Truffle', 'White Truffle', 'Special Vancho', 'Double Chocolate', 'Swiss Choco Honey', 'Fudgenut', 'Redbee', 'Shiyano', 'Silky Chocolate', 'Tender Coconut', 'Caramel Honey', 'Caramel Almond', 'Rich Chocolate', 'Fresh Fruit Cake', 'Choco Velvet', 'Nutty Bubbly', 'Rainbow Cake', 'Galaxy Chocolate', 'Dairy Milk Cake', 'Kitkat Cake', 'French Red Velvet'] },
+    { cat: 'Classic Cakes', items: ['White Forest', 'Black Forest', 'Classic Vanila', 'Swiss Chocolate', 'Mango Cake', 'Irish Coffee', 'Choco Chip', 'White Chip', 'Blueberry Cake', 'Vancho', 'Butterscotch', 'Honey Almond', 'Royal Butterscotch', 'Red Velvet', 'Caramel Truffle'] },
+    { cat: 'Premium Cakes', items: ['Filjaro', 'Chocolate Symphony', 'Tiramisu Chocolate', 'Choco Lotus Crunchy', 'Lotus Cake', 'Rafaello', 'Russian Honey Cake', 'Ferrero Rocher', 'Spanish Cake', 'French Hazelnut', 'Pistachio'] },
+    { cat: 'Cheese & Mousse Cakes', items: ['Blueberry Cheese', 'Chocolate Mousse', 'Lotus Cheese'] },
+    { cat: 'Bento Cakes', items: ['Red Velvet Bento', 'White Truffle Bento', 'Chocolate Bento', 'Classic Vanilla Bento'] }
+  ];
+  const ORDER = {}; let oi = 0; MENU.forEach(g => g.items.forEach(n => { ORDER[n] = oi++; }));
+  const isBento = n => /Bento$/.test(n || '');
+  const SIZES = ['1 Kg', '500 gm'];
+  const SIZE_ORDER = { '1 Kg': 0, '500 gm': 1, 'Piece': 2 };
+  const CODES = ['A', 'B', 'C', 'D'];
+  const PLACES = [['vehicle', '🚚 Vehicle'], ['store', '🏬 Store room']];
+  const PLACE_NAME = { vehicle: 'Vehicle', store: 'Store room' };
+  const ROLE_NAME = { icing: 'Icing · view', sales: 'Sales', store: 'Stock entry' };
+
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const fmtTime = t => new Date(t).toLocaleTimeString('en-IN', { timeZone: TZ, hour: 'numeric', minute: '2-digit', hour12: true });
+  const dayKey = t => new Date(t).toLocaleDateString('en-CA', { timeZone: TZ });
+  const fmtDay = t => { const k = dayKey(t), n = Date.now(); if (k === dayKey(n)) return 'Today'; if (k === dayKey(n + 864e5)) return 'Tomorrow'; if (k === dayKey(n - 864e5)) return 'Yesterday'; return new Date(t).toLocaleDateString('en-IN', { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short' }); };
+  const fmtWhen = t => fmtDay(t) + ' ' + fmtTime(t);
+  const cakeName = (f, s) => f + (s && s !== 'Piece' ? ' ' + s : '');
+  const kg = w => (Math.round(Number(w) * 100) / 100) + ' kg';
+
+  let sb = null, pin = '', me = null, tab = 'stock', rev = 0, timer = null, lastOk = 0, offline = false, sheet = null, busy = false, search = '', atTime = '';
+  const events = new Map(), orders = new Map();
+
+  function client() {
+    if (sb) return sb;
+    if (!window.supabase || !window.supabase.createClient) throw new Error('Could not load. Check the internet and reload the page.');
+    sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+    return sb;
+  }
+  async function call(fn, args) {
+    const r = await client().rpc(fn, args);
+    if (r.error) throw new Error(r.error.message || 'Server error');
+    return r.data || {};
+  }
+
+  // ---- stock maths (pure) ----
+  const keyOf = e => e.place + '|' + e.flavour + '|' + e.size + '|' + e.code;
+  function stockAt(evs, until) {
+    const cur = new Map();
+    evs.forEach(e => { if (until && Date.parse(e.at) > until) return; cur.set(keyOf(e), e); });
+    const out = { vehicle: new Map(), store: new Map() };
+    cur.forEach(e => {
+      if (!out[e.place]) return;
+      const k = e.flavour + '|' + e.size;
+      if (!out[e.place].has(k)) out[e.place].set(k, { flavour: e.flavour, size: e.size, A: 0, B: 0, C: 0, D: 0, at: 0 });
+      const r = out[e.place].get(k); r[e.code] = e.after_qty; r.at = Math.max(r.at, Date.parse(e.at));
+    });
+    return out;
+  }
+  function sortedEvents() { return Array.from(events.values()).sort((a, b) => a.id - b.id); }
+  function current(place, flavour, size, code) {
+    let q = 0; sortedEvents().forEach(e => { if (e.place === place && e.flavour === flavour && e.size === size && e.code === code) q = e.after_qty; }); return q;
+  }
+
+  // ---- server feed ----
+  async function poll() {
+    clearTimeout(timer);
+    if (!pin) return;
+    try {
+      const d = await call('tmp_stock_feed', { p_pin: pin, p_after: rev });
+      if (!d.ok) { if (d.closed || /Wrong PIN/.test(d.error || '')) { logout(d.closed ? 'closed' : 'This PIN no longer works.'); return; } throw new Error(d.error || 'Error'); }
+      me = { role: d.role, label: d.label, closes: d.closes_at };
+      let changed = false;
+      (d.events || []).forEach(e => { events.set(e.id, e); changed = true; });
+      (d.orders || []).forEach(o => { orders.set(o.id, o); changed = true; });
+      rev = Math.max(rev, Number(d.rev) || 0);
+      const wasOff = offline; offline = false; lastOk = Date.now();
+      if (changed || wasOff || !$('#main')) render(); else liveLine();
+    } catch (e) { offline = true; if (!me) render(); else liveLine(); }
+    timer = setTimeout(poll, document.hidden ? POLL_MS * 4 : POLL_MS);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && pin) poll(); });
+
+  function logout(msg) {
+    clearTimeout(timer); pin = ''; me = null; rev = 0; events.clear(); orders.clear(); sheet = null;
+    try { localStorage.removeItem('cwtmp_pin'); } catch (e) { }
+    loginMsg = msg || ''; render();
+  }
+  let loginMsg = '';
+  async function login(p) {
+    p = String(p || '').trim();
+    if (!/^\d{6}$/.test(p)) { loginMsg = 'Enter your 6-digit PIN'; render(); return; }
+    busy = true; render();
+    try {
+      const d = await call('tmp_stock_feed', { p_pin: p, p_after: 0 });
+      busy = false;
+      if (!d.ok) { loginMsg = d.closed ? 'closed' : (d.error || 'Wrong PIN'); render(); return; }
+      pin = p; try { localStorage.setItem('cwtmp_pin', p); } catch (e) { }
+      loginMsg = ''; tab = 'stock'; rev = 0; poll();
+    } catch (e) { busy = false; loginMsg = 'No connection. Check the internet and try again.'; render(); }
+  }
+
+  // ---- screens ----
+  function liveLine() {
+    const el = $('#live'); if (!el) return;
+    el.className = 'live' + (offline ? ' off' : '');
+    el.textContent = offline ? '⚠ No connection. Trying again…' : '● Live · checked ' + (lastOk ? fmtTime(lastOk) : '');
+  }
+  function render() {
+    const app = $('#app');
+    if (!pin || !me) {
+      if (pin && !me) { app.innerHTML = '<div class="login"><div class="logo">🎂</div><p class="muted">' + (offline ? 'No connection. Trying again…' : 'Loading…') + '</p></div>'; return; }
+      app.innerHTML = '<div class="login"><div class="logo">🎂</div><h2>YMR Stock</h2><p class="muted">Cake World · Nanthancode</p>' +
+        (loginMsg === 'closed' ? '<div class="closed">This stock page is closed. Thank you!</div>' :
+          '<form id="flogin"><input type="password" id="fpin" inputmode="numeric" maxlength="6" placeholder="Enter your PIN" autocomplete="off"><div class="err">' + esc(loginMsg) + '</div><button class="btn" ' + (busy ? 'disabled' : '') + '>' + (busy ? 'Opening…' : 'Open') + '</button></form>') + '</div>';
+      const f = $('#flogin'); if (f) f.onsubmit = ev => { ev.preventDefault(); login($('#fpin').value); };
+      return;
+    }
+    const y = window.scrollY;
+    let h = '<header><div><b>YMR Stock</b><div class="sub">' + esc(me.label) + ' · ' + esc(ROLE_NAME[me.role] || '') + '</div></div><button class="ghost" data-a="logout">Log out</button></header><div id="live" class="live"></div><div class="wrap" id="main">';
+    h += tab === 'stock' ? stockTab() : tab === 'orders' ? ordersTab() : historyTab();
+    h += '</div><nav class="tabs">' + [['stock', '📦', 'Stock'], ['orders', '📋', 'Orders (' + openOrders().length + ')'], ['history', '🕘', 'History']].map(t => '<button data-tab="' + t[0] + '" class="' + (tab === t[0] ? 'on' : '') + '"><span class="ic">' + t[1] + '</span>' + esc(t[2]) + '</button>').join('') + '</nav>';
+    if (sheet) h += '<div class="sheet" data-a="sheetbg"><div class="in">' + sheet.html() + '</div></div>';
+    app.innerHTML = h; liveLine();
+    const s = $('#fsearch'); if (s) { s.value = search; s.oninput = () => { search = s.value; const p = s.selectionStart; render(); const s2 = $('#fsearch'); if (s2) { s2.focus(); try { s2.setSelectionRange(p, p); } catch (e) { } } }; }
+    const at = $('#fat'); if (at) at.onchange = () => { atTime = at.value; render(); };
+    if (sheet && sheet.after) sheet.after();
+    window.scrollTo(0, y);
+  }
+
+  function placeTable(place, rows, canTap) {
+    const q = search.trim().toLowerCase();
+    const list = Array.from(rows.values()).filter(r => (r.A + r.B + r.C + r.D) > 0 && (!q || r.flavour.toLowerCase().includes(q)))
+      .sort((a, b) => (ORDER[a.flavour] ?? 999) - (ORDER[b.flavour] ?? 999) || a.flavour.localeCompare(b.flavour) || SIZE_ORDER[a.size] - SIZE_ORDER[b.size]);
+    const tot = { A: 0, B: 0, C: 0, D: 0 }; list.forEach(r => CODES.forEach(c => { tot[c] += r[c]; }));
+    const all = tot.A + tot.B + tot.C + tot.D;
+    let h = '<div class="card"><div class="place"><h2>' + (place === 'vehicle' ? '🚚 Vehicle' : '🏬 Store room') + '</h2><span class="badge">' + all + ' cakes</span></div>';
+    if (!list.length) return h + '<p class="muted">' + (q ? 'Nothing matches.' : 'No cakes here yet.') + '</p></div>';
+    h += '<table><tr><th style="text-align:left">Cake</th>' + CODES.map(c => '<th>' + c + '</th>').join('') + '<th class="t">Total</th></tr>';
+    list.forEach(r => {
+      const t = r.A + r.B + r.C + r.D;
+      h += '<tr' + (canTap ? ' class="tap" data-a="prefill" data-p="' + place + '" data-f="' + esc(r.flavour) + '" data-s="' + esc(r.size) + '"' : '') + '><td class="n">' + esc(r.flavour) + '<small>' + esc(r.size) + '</small></td>' +
+        CODES.map(c => '<td class="' + (r[c] ? '' : 'z') + '">' + r[c] + '</td>').join('') + '<td class="t">' + t + '</td></tr>';
+    });
+    h += '<tr class="sum"><td class="n">Total</td>' + CODES.map(c => '<td>' + tot[c] + '</td>').join('') + '<td class="t">' + all + '</td></tr></table></div>';
+    return h;
+  }
+  function stockTab() {
+    const st = stockAt(sortedEvents());
+    let h = '';
+    if (me.role === 'store') h += '<button class="btn" data-a="count" style="margin-bottom:12px">＋ Add or recount cakes</button>';
+    h += '<input type="text" class="search" id="fsearch" placeholder="🔍 Find a cake" autocomplete="off">';
+    h += placeTable('vehicle', st.vehicle, me.role === 'store') + placeTable('store', st.store, me.role === 'store');
+    if (me.role === 'store') h += '<p class="muted">Tap a cake row to add or recount it.</p>';
+    return h;
+  }
+
+  function openOrders() { return Array.from(orders.values()).filter(o => o.status === 'open').sort((a, b) => Date.parse(a.due_at) - Date.parse(b.due_at)); }
+  function orderWhat(o) { return o.kind === 'model' ? '🎂 Model cake ' + kg(o.weight_kg) + (o.flavour ? ' · ' + o.flavour : '') : (o.qty || 1) + ' × ' + cakeName(o.flavour, o.size); }
+  function ordersTab() {
+    const can = me.role === 'sales' || me.role === 'store';
+    let h = can ? '<button class="btn" data-a="neworder" style="margin-bottom:12px">＋ New pre-order / model cake</button>' : '';
+    const list = openOrders(), now = Date.now();
+    if (!list.length) h += '<div class="card muted">No open orders.</div>';
+    list.forEach(o => {
+      const due = Date.parse(o.due_at), cls = due < now ? ' late' : due - now < 3600e3 ? ' soon' : '';
+      h += '<div class="card ord' + cls + '"><div class="top"><span>' + esc(fmtWhen(due)) + '</span><span class="badge ' + (o.place === 'vehicle' ? 'v' : 's') + '">' + (o.place === 'vehicle' ? '🚚 Vehicle' : '🏬 Store room') + '</span></div>' +
+        '<div style="font-size:17px;margin:6px 0 2px">👤 <b>' + esc(o.customer) + '</b></div><div style="font-size:17px">' + esc(orderWhat(o)) + '</div>' +
+        '<div class="muted">Added by ' + esc(o.by_label) + ' · ' + esc(fmtWhen(Date.parse(o.created_at))) + (due < now ? ' · <b style="color:var(--bad)">Time passed</b>' : '') + '</div>' +
+        (can ? '<div class="row2" style="margin-top:10px"><button class="btn" data-a="given" data-id="' + o.id + '">✓ Given</button><button class="btn sec" data-a="delorder" data-id="' + o.id + '">Delete</button></div>' : '') + '</div>';
+    });
+    const closed = Array.from(orders.values()).filter(o => o.status !== 'open').sort((a, b) => Date.parse(b.done_at) - Date.parse(a.done_at)).slice(0, 30);
+    if (closed.length) h += '<details class="card"><summary>Closed orders (' + closed.length + ')</summary>' + closed.map(o => '<div class="hist"><b>' + esc(o.customer) + '</b> · ' + esc(orderWhat(o)) + '<div class="tm">' + (o.status === 'given' ? '✓ Given' : '✕ Deleted') + ' by ' + esc(o.done_by || '') + ' · ' + esc(fmtWhen(Date.parse(o.done_at))) + '</div></div>').join('') + '</details>';
+    return h;
+  }
+
+  function historyTab() {
+    const evs = sortedEvents();
+    let h = '<div class="card"><label class="l" style="margin-top:0">See the stock at a past time</label><input type="datetime-local" id="fat" value="' + esc(atTime) + '">' +
+      (atTime ? '<button class="btn sec" data-a="atclear" style="margin-top:8px">Back to now</button>' : '') + '</div>';
+    if (atTime) {
+      const t = Date.parse(atTime + ':00+05:30');
+      const st = stockAt(evs, t);
+      return h + '<p class="muted">Stock on ' + esc(fmtWhen(t)) + '</p>' + placeTable('vehicle', st.vehicle, false) + placeTable('store', st.store, false);
+    }
+    h += '<h2>Every count, newest first</h2>';
+    if (!evs.length) return h + '<p class="muted">Nothing yet.</p>';
+    let lastDay = '';
+    evs.slice().reverse().slice(0, 400).forEach(e => {
+      const d = fmtDay(Date.parse(e.at));
+      if (d !== lastDay) { h += '<div class="day">' + esc(d) + '</div>'; lastDay = d; }
+      const what = e.action === 'add' ? '<b>Added ' + e.qty + '</b> (' + e.before_qty + ' → ' + e.after_qty + ')' : '<b>Recount: ' + e.after_qty + '</b> (was ' + e.before_qty + ')';
+      h += '<div class="hist">' + esc(cakeName(e.flavour, e.size)) + ' · code <b>' + esc(e.code) + '</b> · ' + esc(PLACE_NAME[e.place]) + '<br>' + what + '<div class="tm">' + esc(fmtTime(Date.parse(e.at))) + ' · ' + esc(e.by_label) + '</div></div>';
+    });
+    return h;
+  }
+
+  // ---- forms ----
+  function cakeOptions(sel) {
+    return '<option value="">Choose the cake</option>' + MENU.map(g => '<optgroup label="' + esc(g.cat) + '">' + g.items.map(n => '<option' + (n === sel ? ' selected' : '') + '>' + esc(n) + '</option>').join('') + '</optgroup>').join('');
+  }
+  const pickBtns = (name, list, val, cls) => '<div class="pick ' + (cls || '') + '">' + list.map(x => { const v = Array.isArray(x) ? x[0] : x, t = Array.isArray(x) ? x[1] : x; return '<button type="button" data-pick="' + name + '" data-v="' + esc(v) + '" class="' + (String(val) === String(v) ? 'on' : '') + '">' + esc(t) + '</button>'; }).join('') + '</div>';
+
+  function countSheet(pre) {
+    const d = Object.assign({ place: '', flavour: '', size: '', code: '', action: 'add', qty: '', step: 1 }, pre || {});
+    sheet = {
+      d: d,
+      html() {
+        if (d.step === 2) {
+          const before = current(d.place, d.flavour, d.size, d.code), after = d.action === 'add' ? before + Number(d.qty) : Number(d.qty);
+          return '<h3>Check and save</h3><div class="confirm"><div>' + esc(PLACE_NAME[d.place]) + '</div><div class="big">' + esc(cakeName(d.flavour, d.size)) + ' · code ' + esc(d.code) + '</div><div>' +
+            (d.action === 'add' ? 'Add ' + d.qty + ' cakes' : 'Recount: ' + d.qty + ' cakes') + '</div><div style="margin-top:6px">Now ' + before + ' → <span class="big">' + after + '</span></div></div>' +
+            '<div class="err" id="ferr"></div><div class="row2"><button class="btn sec" data-a="back">Back</button><button class="btn" data-a="savecount" ' + (busy ? 'disabled' : '') + '>' + (busy ? 'Saving…' : 'Save') + '</button></div>';
+        }
+        const bento = isBento(d.flavour);
+        return '<h3>Add or recount cakes</h3>' +
+          '<label class="l">Where?</label>' + pickBtns('place', PLACES, d.place) +
+          '<label class="l">Cake</label><select id="fflav">' + cakeOptions(d.flavour) + '</select>' +
+          (bento ? '<p class="muted">Bento cakes are counted in pieces.</p>' : '<label class="l">Size</label>' + pickBtns('size', SIZES, d.size)) +
+          '<label class="l">Code</label>' + pickBtns('code', CODES, d.code, 'code') +
+          '<label class="l">What are you doing?</label>' + pickBtns('action', [['add', '＋ Add new cakes'], ['count', '= Recount (total now)']], d.action) +
+          '<label class="l">' + (d.action === 'add' ? 'How many cakes to add?' : 'How many cakes are there now?') + '</label><input type="number" id="fqty" inputmode="numeric" min="0" max="999" value="' + esc(d.qty) + '">' +
+          (d.place && d.flavour && (d.size || bento) && d.code ? '<p class="muted">Now there: <b>' + current(d.place, d.flavour, bento ? 'Piece' : d.size, d.code) + '</b></p>' : '') +
+          '<div class="err" id="ferr"></div><div class="row2"><button class="btn sec" data-a="close">Cancel</button><button class="btn" data-a="nextcount">Next</button></div>';
+      },
+      after() { const s = $('#fflav'); if (s) s.onchange = () => { d.flavour = s.value; if (isBento(d.flavour)) d.size = 'Piece'; else if (d.size === 'Piece') d.size = ''; keepQty(); render(); }; const q = $('#fqty'); if (q) q.oninput = () => { d.qty = q.value; }; }
+    };
+    render();
+  }
+  function keepQty() { const q = $('#fqty'); if (q && sheet && sheet.d) sheet.d.qty = q.value; }
+  function setErr(m) { const e = $('#ferr'); if (e) e.textContent = m; }
+
+  function orderSheet() {
+    const now = new Date(Date.now() + 3600e3);
+    const d = { kind: 'cake', flavour: '', size: '', qty: '1', weight: '', place: '', date: dayKey(now), time: now.toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }), customer: '', step: 1 };
+    sheet = {
+      d: d,
+      html() {
+        if (d.step === 2) {
+          return '<h3>Check and save</h3><div class="confirm"><div>👤 ' + esc(d.customer) + '</div><div class="big">' + esc(d.kind === 'model' ? 'Model cake ' + kg(d.weight) + (d.flavour ? ' · ' + d.flavour : '') : d.qty + ' × ' + cakeName(d.flavour, d.size)) + '</div><div>' + esc(PLACE_NAME[d.place]) + '</div><div>' + esc(fmtWhen(dueOf(d))) + '</div></div>' +
+            '<div class="err" id="ferr"></div><div class="row2"><button class="btn sec" data-a="back">Back</button><button class="btn" data-a="saveorder" ' + (busy ? 'disabled' : '') + '>' + (busy ? 'Saving…' : 'Save') + '</button></div>';
+        }
+        const bento = isBento(d.flavour);
+        return '<h3>New order</h3>' + pickBtns('kind', [['cake', 'Menu cake'], ['model', '🎂 Model cake']], d.kind) +
+          (d.kind === 'cake' ?
+            '<label class="l">Cake</label><select id="fflav">' + cakeOptions(d.flavour) + '</select>' + (bento ? '' : '<label class="l">Size</label>' + pickBtns('size', SIZES, d.size)) + '<label class="l">How many</label><input type="number" id="fqty" inputmode="numeric" min="1" max="99" value="' + esc(d.qty) + '">' :
+            '<label class="l">Weight (kg)</label>' + pickBtns('weight', ['0.5', '1', '1.5', '2', '2.5', '3', '4', '5'], d.weight) + '<input type="number" id="fwt" inputmode="decimal" step="0.05" min="0.25" max="50" placeholder="Or type the weight, e.g. 3.5" value="' + esc(d.weight) + '" style="margin-top:8px">' +
+            '<label class="l">Flavour (if known)</label><select id="fflav">' + cakeOptions(d.flavour).replace('Choose the cake', '—') + '</select>') +
+          '<label class="l">Kept in</label>' + pickBtns('place', PLACES, d.place) +
+          '<label class="l">Order time</label><div class="row2"><input type="date" id="fdate" value="' + esc(d.date) + '"><input type="time" id="ftime" value="' + esc(d.time) + '"></div>' +
+          '<label class="l">Customer name</label><input type="text" id="fcust" maxlength="60" autocomplete="off" value="' + esc(d.customer) + '">' +
+          '<div class="err" id="ferr"></div><div class="row2"><button class="btn sec" data-a="close">Cancel</button><button class="btn" data-a="nextorder">Next</button></div>';
+      },
+      after() {
+        const bind = (id, k, rr) => { const el = $(id); if (el) el[rr ? 'onchange' : 'oninput'] = () => { d[k] = el.value; if (rr) { readOrder(); if (k === 'flavour') { if (isBento(d.flavour)) d.size = 'Piece'; else if (d.size === 'Piece') d.size = ''; } render(); } }; };
+        bind('#fflav', 'flavour', true); bind('#fqty', 'qty'); bind('#fwt', 'weight'); bind('#fdate', 'date'); bind('#ftime', 'time'); bind('#fcust', 'customer');
+      }
+    };
+    render();
+  }
+  function readOrder() { const d = sheet && sheet.d; if (!d) return; [['#fqty', 'qty'], ['#fwt', 'weight'], ['#fdate', 'date'], ['#ftime', 'time'], ['#fcust', 'customer']].forEach(x => { const el = $(x[0]); if (el) d[x[1]] = el.value; }); }
+  const dueOf = d => Date.parse(d.date + 'T' + d.time + ':00+05:30');
+
+  async function run(fn, args, ok) {
+    if (busy) return; busy = true; render();
+    try { const r = await call(fn, args); busy = false; if (!r.ok) { if (r.closed) { logout('closed'); return; } render(); setErr(r.error || 'Not saved'); return; } ok(r); }
+    catch (e) { busy = false; render(); setErr('Not saved: no connection. Press Save again.'); }
+  }
+  function toast(m) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), 2200); }
+
+  document.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-tab],[data-a],[data-pick]'); if (!b) return;
+    if (b.dataset.tab) { tab = b.dataset.tab; sheet = null; render(); window.scrollTo(0, 0); return; }
+    if (b.dataset.pick) {
+      const d = sheet && sheet.d; if (!d) return;
+      if (sheet.d.kind !== undefined) readOrder(); else keepQty();
+      d[b.dataset.pick] = b.dataset.v; render(); return;
+    }
+    const a = b.dataset.a, d = sheet && sheet.d;
+    if (a === 'sheetbg') { if (ev.target === b) { sheet = null; render(); } return; }
+    if (a === 'close') { sheet = null; render(); return; }
+    if (a === 'logout') { if (confirm('Log out from this phone?')) logout(''); return; }
+    if (a === 'atclear') { atTime = ''; render(); return; }
+    if (a === 'count') { countSheet(); return; }
+    if (a === 'prefill') { countSheet({ place: b.dataset.p, flavour: b.dataset.f, size: b.dataset.s }); return; }
+    if (a === 'back') { d.step = 1; render(); return; }
+    if (a === 'nextcount') {
+      keepQty(); const q = Number(d.qty);
+      if (isBento(d.flavour)) d.size = 'Piece';
+      if (!d.place) return setErr('Choose Vehicle or Store room');
+      if (!d.flavour) return setErr('Choose the cake');
+      if (!d.size) return setErr('Choose the size');
+      if (!d.code) return setErr('Choose the code: A, B, C or D');
+      if (String(d.qty).trim() === '' || !Number.isInteger(q) || q < (d.action === 'add' ? 1 : 0) || q > 999) return setErr(d.action === 'add' ? 'Enter how many to add (1 or more)' : 'Enter how many are there now (0 or more)');
+      d.qty = q; d.step = 2; render(); return;
+    }
+    if (a === 'savecount') {
+      run('tmp_stock_count', { p_pin: pin, p_place: d.place, p_flavour: d.flavour, p_size: d.size, p_code: d.code, p_action: d.action, p_qty: d.qty }, r => {
+        events.set(r.event.id, r.event); sheet = null; render(); toast('✓ Saved: ' + cakeName(d.flavour, d.size) + ' ' + d.code + ' = ' + r.event.after_qty); poll();
+      });
+      return;
+    }
+    if (a === 'neworder') { orderSheet(); return; }
+    if (a === 'nextorder') {
+      readOrder();
+      if (d.kind === 'cake') {
+        if (isBento(d.flavour)) d.size = 'Piece';
+        if (!d.flavour) return setErr('Choose the cake'); if (!d.size) return setErr('Choose the size');
+        const q = Number(d.qty); if (!Number.isInteger(q) || q < 1 || q > 99) return setErr('Enter how many (1 to 99)');
+      } else {
+        const w = Number(d.weight); if (!(w >= 0.25 && w <= 50)) return setErr('Enter the weight in kg (0.25 to 50)');
+      }
+      if (!d.place) return setErr('Choose where the cake is kept');
+      if (!d.date || !d.time || isNaN(dueOf(d))) return setErr('Choose the order date and time');
+      d.customer = String(d.customer || '').trim(); if (!d.customer) return setErr('Enter the customer name');
+      d.step = 2; render(); return;
+    }
+    if (a === 'saveorder') {
+      run('tmp_stock_order_add', { p_pin: pin, p_kind: d.kind, p_flavour: d.flavour || null, p_size: d.kind === 'cake' ? d.size : null, p_qty: d.kind === 'cake' ? Number(d.qty) : null, p_weight: d.kind === 'model' ? Number(d.weight) : null, p_place: d.place, p_due: new Date(dueOf(d)).toISOString(), p_customer: d.customer }, r => {
+        orders.set(r.order.id, r.order); sheet = null; render(); toast('✓ Order saved'); poll();
+      });
+      return;
+    }
+    if (a === 'given' || a === 'delorder') {
+      const o = orders.get(Number(b.dataset.id)); if (!o) return;
+      const st = a === 'given' ? 'given' : 'deleted';
+      sheet = { d: {}, html: () => '<h3>' + (st === 'given' ? 'Mark as given?' : 'Delete this order?') + '</h3><div class="confirm">👤 ' + esc(o.customer) + '<div class="big">' + esc(orderWhat(o)) + '</div>' + esc(fmtWhen(Date.parse(o.due_at))) + '</div><div class="err" id="ferr"></div><div class="row2"><button class="btn sec" data-a="close">Cancel</button><button class="btn' + (st === 'deleted' ? ' bad' : '') + '" data-a="doorder" data-id="' + o.id + '" data-st="' + st + '">' + (busy ? 'Saving…' : st === 'given' ? '✓ Given' : 'Delete') + '</button></div>' };
+      render(); return;
+    }
+    if (a === 'doorder') {
+      run('tmp_stock_order_done', { p_pin: pin, p_id: Number(b.dataset.id), p_status: b.dataset.st }, r => { orders.set(r.order.id, r.order); sheet = null; render(); toast(b.dataset.st === 'given' ? '✓ Marked as given' : 'Order deleted'); poll(); });
+      return;
+    }
+  });
+
+  window.__stock = { stockAt: stockAt };
+  try { pin = localStorage.getItem('cwtmp_pin') || ''; } catch (e) { }
+  render();
+  if (pin) poll();
+})();
+</script>
+</body>
+</html>
