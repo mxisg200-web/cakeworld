@@ -271,7 +271,7 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
       h += '<div class="card ord' + cls + '"><div class="top"><span>' + esc(fmtWhen(due)) + '</span><span class="badge ' + (o.place === 'vehicle' ? 'v' : 's') + '">' + (o.place === 'vehicle' ? '🚚 Vehicle' : '🏬 Store room') + '</span></div>' +
         '<div style="font-size:17px;margin:6px 0 2px">👤 <b>' + esc(o.customer) + '</b></div><div style="font-size:17px">' + esc(orderWhat(o)) + '</div>' +
         '<div class="muted">Added by ' + esc(o.by_label) + ' · ' + esc(fmtWhen(Date.parse(o.created_at))) + (due < now ? ' · <b style="color:var(--bad)">Time passed</b>' : '') + '</div>' +
-        (can ? '<div class="row2" style="margin-top:10px"><button class="btn" data-a="given" data-id="' + o.id + '">✓ Given</button><button class="btn sec" data-a="delorder" data-id="' + o.id + '">Delete</button></div>' : me.role === 'icing' ? '<button class="btn sec" style="margin-top:10px" data-a="delorder" data-id="' + o.id + '">Delete (wrong entry)</button>' : '') + '</div>';
+        (can ? '<button class="btn" style="margin-top:10px" data-a="given" data-id="' + o.id + '">✓ Given</button>' : me.role === 'icing' ? '<button class="btn sec" style="margin-top:10px" data-a="delorder" data-id="' + o.id + '">Delete (wrong entry)</button>' : '') + '</div>';
     });
     const closed = Array.from(orders.values()).filter(o => o.status !== 'open').sort((a, b) => Date.parse(b.done_at) - Date.parse(a.done_at)).slice(0, 30);
     if (closed.length) h += '<details class="card"><summary>Closed orders (' + closed.length + ')</summary>' + closed.map(o => '<div class="hist"><b>' + esc(o.customer) + '</b> · ' + esc(orderWhat(o)) + '<div class="tm">' + (o.status === 'given' ? '✓ Given' : '✕ Deleted') + ' by ' + esc(o.done_by || '') + ' · ' + esc(fmtWhen(Date.parse(o.done_at))) + '</div></div>').join('') + '</details>';
@@ -289,7 +289,6 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
       '<div class="muted">Sent ' + esc(fmtWhen(sent)) + ' by ' + esc(n.by_label) + (ready ? ' · Ready by ' + esc(n.done_by || '') : '') + '</div>';
     if (!ready && me.role === 'icing') h += '<button class="btn" style="margin-top:10px;background:var(--ok)" data-a="onready" data-id="' + n.id + '">✓ Ready</button>';
     if (me.role === 'icing') h += '<button class="btn sec" style="margin-top:8px" data-a="ondel" data-id="' + n.id + '">Delete (wrong entry)</button>';
-    if (!ready && me.role === 'sales') h += '<button class="btn sec" style="margin-top:10px" data-a="ondel" data-id="' + n.id + '">Delete (wrong order)</button>';
     return h + '</div>';
   }
   function onlineTab() {
