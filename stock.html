@@ -225,6 +225,7 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
     app.innerHTML = h; liveLine();
     const s = $('#fsearch'); if (s) { s.value = search; s.oninput = () => { search = s.value; const p = s.selectionStart; render(); const s2 = $('#fsearch'); if (s2) { s2.focus(); try { s2.setSelectionRange(p, p); } catch (e) { } } }; }
     const at = $('#fat'); if (at) at.onchange = () => { atTime = at.value; render(); };
+    const fp = $('#fpdfday'); if (fp) fp.onchange = () => { pdfDay = fp.value; render(); };
     const fc = $('#fcall'); if (fc) fc.onchange = () => { try { localStorage.setItem('cwtmp_callname', fc.value.trim()); } catch (e) { } };
     if (sheet && sheet.after) sheet.after();
     window.scrollTo(0, y);
@@ -305,7 +306,9 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
   function onlineCount() {
     const days = new Map(), tot = { Swiggy: 0, Zomato: 0 };
     online.forEach(n => { if (n.status === 'deleted') return; const k = dayKey(Date.parse(n.created_at)); if (!days.has(k)) days.set(k, { t: Date.parse(n.created_at), Swiggy: 0, Zomato: 0 }); const r = days.get(k); r[n.source]++; tot[n.source]++; });
-    const pdf = '<div class="row2" style="margin-top:12px"><input type="date" id="fpdfday" value="' + esc(pdfDay || dayKey(Date.now())) + '"><button class="btn" style="flex:0 0 auto;width:auto" data-a="pdf">📄 PDF</button></div><div class="err" id="perr"></div>';
+    const pd = pdfDay || dayKey(Date.now()), yd = dayKey(Date.now() - 864e5), td = dayKey(Date.now());
+    const pdf = '<label class="l">PDF for which day?</label>' + pickBtns('pdfday', [[td, 'Today'], [yd, 'Yesterday']], pd) +
+      '<div class="row2" style="margin-top:8px"><input type="date" id="fpdfday" value="' + esc(pd) + '"><button class="btn" style="flex:0 0 auto;width:auto" data-a="pdf">📄 PDF</button></div><div class="err" id="perr"></div>';
     if (!days.size) return '<div class="card"><h2>Order count</h2><p class="muted">No orders yet.</p>' + pdf + '</div>';
     const rows = Array.from(days.values()).sort((a, b) => b.t - a.t);
     return '<div class="card"><h2>Order count</h2><table><tr><th style="text-align:left">Day</th><th>Swiggy</th><th>Zomato</th><th class="t">Total</th></tr>' +
@@ -517,6 +520,7 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
     try { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) { }
     const b = ev.target.closest('[data-tab],[data-a],[data-pick]'); if (!b) return;
     if (b.dataset.tab) { tab = b.dataset.tab; sheet = null; render(); window.scrollTo(0, 0); return; }
+    if (b.dataset.pick === 'pdfday') { pdfDay = b.dataset.v; render(); return; }
     if (b.dataset.pick) {
       const d = sheet && sheet.d; if (!d) return;
       if (d.online) { sheet.read(); const m = /^s(\d+)$/.exec(b.dataset.pick); if (m) d.items[Number(m[1])].s = b.dataset.v; else d[b.dataset.pick] = b.dataset.v; render(); return; }
