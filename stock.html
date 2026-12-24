@@ -410,11 +410,12 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
       const ss = window.speechSynthesis;
       if (!ss || typeof SpeechSynthesisUtterance === 'undefined') { chimeSoft(); return; }
       ss.cancel();
-      const vs = ss.getVoices ? ss.getVoices() : [], hi = vs.find(x => /^hi/i.test(x.lang)), en = vs.find(x => /en[-_]IN/i.test(x.lang)) || vs.find(x => /^en/i.test(x.lang));
-      // Hindi line when the phone has a Hindi voice (or we can't tell yet); English otherwise
-      const useHi = !!hi || !vs.length || !en;
-      const text = useHi ? ({ Swiggy: 'स्विगी', Zomato: 'ज़ोमैटो' }[src] || src) + ' का ऑर्डर आया है' + (nm ? ', ' + nm : '') + '।' : 'New ' + src + ' order' + (nm ? ', ' + nm : '') + '.';
-      [0, 1].forEach(() => { const u = new SpeechSynthesisUtterance(text); u.lang = useHi ? (hi ? hi.lang : 'hi-IN') : en.lang; const v = useHi ? hi : en; if (v) u.voice = v; u.volume = 1; u.rate = 0.9; ss.speak(u); });
+      const vs = ss.getVoices ? ss.getVoices() : [], ml = vs.find(x => /^ml/i.test(x.lang)), en = vs.find(x => /en[-_]IN/i.test(x.lang)) || vs.find(x => /^en/i.test(x.lang));
+      // Malayalam line when the phone has a Malayalam voice (or we can't tell yet); English otherwise
+      const useMl = !!ml || !vs.length || !en;
+      const mlName = /^najeebull?a$/i.test(nm) ? 'നജീബുള്ളേ' : nm;
+      const text = useMl ? (nm ? 'എടാ ' + mlName + ', ' : '') + ({ Swiggy: 'സ്വിഗ്ഗിയിൽ', Zomato: 'സൊമാറ്റോയിൽ' }[src] || src) + ' ഓർഡർ വന്നിട്ടുണ്ട്, നോക്ക്!' : (nm ? 'Hey ' + nm + ', ' : '') + 'new ' + src + ' order, check it!';
+      [0, 1].forEach(() => { const u = new SpeechSynthesisUtterance(text); u.lang = useMl ? (ml ? ml.lang : 'ml-IN') : en.lang; const v = useMl ? ml : en; if (v) u.voice = v; u.volume = 1; u.rate = 0.9; ss.speak(u); });
     } catch (e) { chimeSoft(); }
   }
 
