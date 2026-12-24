@@ -398,7 +398,9 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
   document.addEventListener('click', keepAwake);
   let actx = null;
   // Icing: says the new order out loud (English voice); a soft chime if the phone has no voice
-  const callName = () => { try { const v = localStorage.getItem('cwtmp_callname'); return v === null ? 'Najeebulla' : v; } catch (e) { return 'Najeebulla'; } };
+  // One time on each phone: the call-out name becomes the Malayalam നജീബുള്ള (a name typed after that is kept)
+  try { if (!localStorage.getItem('cwtmp_callname_v2')) { localStorage.setItem('cwtmp_callname', 'നജീബുള്ള'); localStorage.setItem('cwtmp_callname_v2', '1'); } } catch (e) { }
+  const callName = () => { try { const v = localStorage.getItem('cwtmp_callname'); return v === null ? 'നജീബുള്ള' : v; } catch (e) { return 'നജീബുള്ള'; } };
   function chimeSoft() {
     try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); [[880, 0], [1318, 0.3], [880, 1.0], [1318, 1.3]].forEach(p => { const o = actx.createOscillator(), g = actx.createGain(); o.type = 'sine'; o.frequency.value = p[0]; o.connect(g); g.connect(actx.destination); const b = actx.currentTime + p[1]; g.gain.setValueAtTime(0.0001, b); g.gain.exponentialRampToValueAtTime(0.3, b + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, b + 0.7); o.start(b); o.stop(b + 0.75); }); } catch (e) { }
   }
@@ -413,8 +415,8 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
       const vs = ss.getVoices ? ss.getVoices() : [], ml = vs.find(x => /^ml/i.test(x.lang)), en = vs.find(x => /en[-_]IN/i.test(x.lang)) || vs.find(x => /^en/i.test(x.lang));
       // Malayalam line when the phone has a Malayalam voice (or we can't tell yet); English otherwise
       const useMl = !!ml || !vs.length || !en;
-      const mlName = /^najeebull?a$/i.test(nm) ? 'നജീബുള്ളേ' : nm;
-      const text = useMl ? (nm ? 'എടാ ' + mlName + ', ' : '') + ({ Swiggy: 'സ്വിഗ്ഗിയിൽ', Zomato: 'സൊമാറ്റോയിൽ' }[src] || src) + ' ഓർഡർ വന്നിട്ടുണ്ട്, നോക്ക്!' : (nm ? 'Hey ' + nm + ', ' : '') + 'new ' + src + ' order, check it!';
+      const mlName = /^najeebull?a$/i.test(nm) || nm === 'നജീബുള്ള' ? 'നജീബുള്ളേ' : nm;
+      const text = useMl ? (nm ? 'എടാ ' + mlName + ', ' : '') + ({ Swiggy: 'സ്വിഗ്ഗിയിൽ', Zomato: 'സൊമാറ്റോയിൽ' }[src] || src) + ' ഓർഡർ വന്നിട്ടുണ്ട്, നോക്ക്!' : (nm ? 'Hey ' + (/^[\x20-\x7e]+$/.test(nm) ? nm : 'Najeebulla') + ', ' : '') + 'new ' + src + ' order, check it!';
       [0, 1].forEach(() => { const u = new SpeechSynthesisUtterance(text); u.lang = useMl ? (ml ? ml.lang : 'ml-IN') : en.lang; const v = useMl ? ml : en; if (v) u.voice = v; u.volume = 1; u.rate = 0.9; ss.speak(u); });
     } catch (e) { chimeSoft(); }
   }
