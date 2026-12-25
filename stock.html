@@ -219,12 +219,14 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
     let h = '<header><div><b>YMR Stock</b><div class="sub">' + esc(me.label) + ' · ' + esc(ROLE_NAME[me.role] || '') + '</div></div><button class="ghost" data-a="logout">Log out</button></header><div id="live" class="live"></div><div class="wrap" id="main">';
     const hasOnline = me.role === 'sales' || me.role === 'icing';
     if (tab === 'online' && !hasOnline) tab = 'stock';
-    h += tab === 'stock' ? stockTab() : tab === 'orders' ? ordersTab() : tab === 'online' ? onlineTab() : historyTab();
-    h += '</div><nav class="tabs">' + [['stock', '📦', 'Stock']].concat(hasOnline ? [['online', '🛵', 'Online (' + sentOnline().length + ')']] : []).concat([['orders', '📋', 'Orders (' + openOrders().length + ')'], ['history', '🕘', 'History']]).map(t => '<button data-tab="' + t[0] + '" class="' + (tab === t[0] ? 'on' : '') + '"><span class="ic">' + t[1] + '</span>' + esc(t[2]) + '</button>').join('') + '</nav>';
+    if (tab === 'avail' && !availOn()) tab = 'stock';
+    h += tab === 'stock' ? stockTab() : tab === 'orders' ? ordersTab() : tab === 'online' ? onlineTab() : tab === 'avail' ? availTab() : historyTab();
+    h += '</div><nav class="tabs">' + [['stock', '📦', 'Stock']].concat(availOn() ? [['avail', '🍰', 'Available']] : []).concat(hasOnline ? [['online', '🛵', 'Online (' + sentOnline().length + ')']] : []).concat([['orders', '📋', 'Orders (' + openOrders().length + ')'], ['history', '🕘', 'History']]).map(t => '<button data-tab="' + t[0] + '" class="' + (tab === t[0] ? 'on' : '') + '"><span class="ic">' + t[1] + '</span>' + esc(t[2]) + '</button>').join('') + '</nav>';
     if (sheet) h += '<div class="sheet" data-a="sheetbg"><div class="in">' + sheet.html() + '</div></div>';
     app.innerHTML = h; liveLine();
     const s = $('#fsearch'); if (s) { s.value = search; s.oninput = () => { search = s.value; const p = s.selectionStart; render(); const s2 = $('#fsearch'); if (s2) { s2.focus(); try { s2.setSelectionRange(p, p); } catch (e) { } } }; }
     const at = $('#fat'); if (at) at.onchange = () => { atTime = at.value; render(); };
+    const fa = $('#favail'); if (fa) { fa.value = availQ; fa.oninput = () => { availQ = fa.value; const p = fa.selectionStart; render(); const f2 = $('#favail'); if (f2) { f2.focus(); try { f2.setSelectionRange(p, p); } catch (e) { } } }; }
     const fp = $('#fpdfday'); if (fp) fp.onchange = () => { pdfDay = fp.value; render(); };
     const fc = $('#fcall'); if (fc) fc.onchange = () => { try { localStorage.setItem('cwtmp_callname', fc.value.trim()); } catch (e) { } };
     if (sheet && sheet.after) sheet.after();
@@ -260,7 +262,8 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
     return h;
   }
 
-  function openOrders() { return Array.from(orders.values()).filter(o => o.status === 'open').sort((a, b) => Date.parse(a.due_at) - Date.parse(b.due_at)); }
+  const isSoldMark = o => /^SOLD\|/.test(o.customer || '');
+  function openOrders() { return Array.from(orders.values()).filter(o => o.status === 'open' && !isSoldMark(o)).sort((a, b) => Date.parse(a.due_at) - Date.parse(b.due_at)); }
   function orderWhat(o) { return o.kind === 'model' ? '🎂 Model cake ' + kg(o.weight_kg) + (o.flavour ? ' · ' + o.flavour : '') : (o.qty || 1) + ' × ' + cakeName(o.flavour, o.size); }
   function ordersTab() {
     const can = me.role === 'sales' || me.role === 'store';
@@ -274,8 +277,44 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
         '<div class="muted">Added by ' + esc(o.by_label) + ' · ' + esc(fmtWhen(Date.parse(o.created_at))) + (due < now ? ' · <b style="color:var(--bad)">Time passed</b>' : '') + '</div>' +
         (can ? '<button class="btn" style="margin-top:10px" data-a="given" data-id="' + o.id + '">✓ Given</button>' : me.role === 'icing' ? '<button class="btn sec" style="margin-top:10px" data-a="delorder" data-id="' + o.id + '">Delete (wrong entry)</button>' : '') + '</div>';
     });
-    const closed = Array.from(orders.values()).filter(o => o.status !== 'open').sort((a, b) => Date.parse(b.done_at) - Date.parse(a.done_at)).slice(0, 30);
+    const closed = Array.from(orders.values()).filter(o => o.status !== 'open' && !isSoldMark(o)).sort((a, b) => Date.parse(b.done_at) - Date.parse(a.done_at)).slice(0, 30);
     if (closed.length) h += '<details class="card"><summary>Closed orders (' + closed.length + ')</summary>' + closed.map(o => '<div class="hist"><b>' + esc(o.customer) + '</b> · ' + esc(orderWhat(o)) + '<div class="tm">' + (o.status === 'given' ? '✓ Given' : '✕ Deleted') + ' by ' + esc(o.done_by || '') + ' · ' + esc(fmtWhen(Date.parse(o.done_at))) + '</div></div>').join('') + '</details>';
+    return h;
+  }
+
+  // ---- Cake availability: a fixed list (25 Dec), shown to Sales and Icing until the end of 27 Dec ----
+  const AVAIL_END = Date.parse('2026-12-28T00:00:00+05:30');
+  const AVAIL = [["Special Vancho", "1 kg", 4, "C", "Cake World - Store room"], ["Shiyano", "1 kg", 4, "C", "Cake World - Store room"], ["Blueberry", "1 kg", 3, "C", "Cake World - Store room"], ["Black Forest", "1 kg", 2, "C", "Cake World - Store room"], ["Nutty Bubbly", "1 kg", 3, "A", "Cake Store - Store room"], ["Caramel Truffle", "1 kg", 2, "C", "Cake World - Store room"], ["Caramel Truffle", "1 kg", 1, "A", "Cake Store - Store room"], ["Fudge Nut", "1 kg", 2, "B", "Cake Store - Store room"], ["Choco Chip", "1 kg", 2, "A", "Cake Store - Store room"], ["Choco Chip", "1 kg", 1, "C", "Cake World - Store room"], ["Choco Velvet", "1 kg", 3, "A", "Cake Store - Store room"], ["Mango", "1 kg", 1, "B", "Cake Store - Store room"], ["Mango", "1 kg", 3, "C", "Cake World - Store room"], ["Caramel Almond", "1 kg", 2, "A", "Cake Store - Store room"], ["Swiss Chocolate", "1 kg", 4, "B", "Cake Store - Store room"], ["Swiss Chocolate", "1 kg", 4, "C", "Cake World - Store room"], ["Butterscotch", "1 kg", 5, "C", "Cake World - Store room"], ["Honey Almond", "1 kg", 1, "B", "Cake Store - Store room"], ["Royal Butterscotch", "1 kg", 3, "C", "Cake World - Store room"], ["Caramel Honey", "1 kg", 6, "C", "Cake World - Store room"], ["Vancho", "1/2 kg", 10, "D", "Cake World - Icing"], ["Honey Almond", "1 kg", 5, "D", "Cake World - Icing"], ["Honey Almond", "1/2 kg", 5, "D", "Cake World - Icing"], ["Irish Coffee", "1 kg", 5, "D", "Cake World - Icing"], ["Black Forest", "1/2 kg", 5, "D", "Cake World - Icing"], ["Mango", "1/2 kg", 3, "D", "Cake World - Icing"], ["Redbee", "1 kg", 5, "D", "Cake World - Icing"], ["Shiyano", "1 kg", 1, "D", "Cake World - Icing"], ["Shiyano", "1/2 kg", 1, "D", "Cake World - Icing"], ["Silky Chocolate", "1/2 kg", 3, "D", "Cake World - Icing"], ["Sweet Choco Honey", "1/2 kg", 1, "D", "Cake World - Icing"], ["Sweet Choco Honey", "1 kg", 4, "D", "Cake World - Icing"], ["Choco Symphony", "1/2 kg", 1, "D", "Cake World - Icing"], ["Nutty Bubbly", "1 kg", 4, "D", "Cake World - Icing"], ["Nutty Bubbly", "1/2 kg", 2, "D", "Cake World - Icing"], ["Red Velvet", "1/2 kg", 3, "D", "Cake World - Icing"], ["Red Velvet", "1 kg", 1, "D", "Cake World - Icing"], ["Swiss Chocolate", "1/2 kg", 7, "D", "Cake World - Icing"], ["Choco Truffle", "1 kg", 3, "D", "Cake World - Icing"], ["Silky Chocolate", "1 kg", 1, "D", "Cake World - Icing"], ["Rich Chocolate", "1/2 kg", 6, "D", "Cake World - Icing"], ["Rich Chocolate", "1 kg", 1, "D", "Cake World - Icing"], ["Choco Velvet", "1/2 kg", 2, "D", "Cake World - Icing"], ["Special Vancho", "1/2 kg", 2, "D", "Cake World - Icing"], ["White Forest", "1 kg", 2, "D", "Cake World - Icing"], ["White Forest", "1/2 kg", 5, "D", "Cake World - Icing"]];
+  const AVAIL_SEC = { A: 'A · 23 Dec', B: 'B · 24 Dec', C: 'C · 25 Dec', D: 'D · Icing' };
+  const availOn = () => Date.now() < AVAIL_END && (me.role === 'sales' || me.role === 'icing');
+  let availQ = '', availPopped = false;
+  // Sell the oldest first: A, then B, then C (D is fresh from Icing, so it gets no warning)
+  const sellFirst = () => ['A', 'B', 'C'].find(x => AVAIL.some(r => r[3] === x && availLeft(r) > 0)) || '';
+  const AVAIL_WARN = x => x + ' സീരീസ് കേക്ക്, വേഗം വിറ്റുതീർക്കൂ!';
+  function availPopup() {
+    const x = sellFirst(); if (!x) return;
+    const a = AVAIL.filter(r => r[3] === x && availLeft(r) > 0);
+    sheet = { d: {}, html: () => '<h3 style="color:var(--bad);font-size:22px">⚠ ' + AVAIL_WARN(x) + '</h3><div class="confirm" style="background:var(--badbg)">' + a.map(r => '<div>' + esc(r[0]) + ' ' + esc(r[1]) + ': <b>' + availLeft(r) + '</b></div>').join('') + '<div style="margin-top:6px">' + esc(AVAIL_SEC[x]) + ': ' + a.reduce((t, r) => t + availLeft(r), 0) + ' cakes left</div></div><button class="btn" data-a="close">OK</button>' };
+  }
+  // A "Sold" press is saved as a hidden mark in the orders list (no new server table), so every phone sees the same count
+  const availKey = r => 'SOLD|' + r[0] + '|' + r[1] + '|' + r[3] + '|' + r[4];
+  function soldMarks(key) { return Array.from(orders.values()).filter(o => o.customer === key && o.status !== 'deleted').sort((a, b) => a.id - b.id); }
+  const availLeft = r => Math.max(0, r[2] - soldMarks(availKey(r)).length);
+  function availTab() {
+    const q = availQ.trim().toLowerCase(), first = sellFirst();
+    const list = AVAIL.filter(r => !q || r[0].toLowerCase().includes(q)).sort((a, b) => (a[3] === first ? 0 : 1) - (b[3] === first ? 0 : 1) || a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]) || a[3].localeCompare(b[3]));
+    const tot = list.reduce((t, r) => t + availLeft(r), 0);
+    const aLeft = first ? AVAIL.filter(r => r[3] === first).reduce((t, r) => t + availLeft(r), 0) : 0;
+    let h = aLeft ? '<div class="card" style="background:var(--badbg);border-color:var(--bad);color:var(--bad)"><div style="font-size:21px;font-weight:800">⚠ ' + AVAIL_WARN(first) + '</div><div style="font-weight:700;margin-top:4px">' + esc(AVAIL_SEC[first]) + ': ' + aLeft + ' cakes left</div></div>' : '';
+    h += '<input type="text" class="search" id="favail" placeholder="🔍 Search a cake" autocomplete="off">';
+    h += '<div class="card"><div class="place"><h2>Cake Availability</h2><span class="badge">' + tot + ' cakes</span></div>';
+    if (!list.length) return h + '<p class="muted">Nothing matches.</p></div>';
+    h += '<table><tr><th style="text-align:left">Cake</th><th>Left</th><th>Section</th>' + (me.role === 'sales' || me.role === 'icing' ? '<th></th>' : '') + '</tr>' +
+      list.map(r => { const i = AVAIL.indexOf(r), left = availLeft(r), sold = r[2] - left, gone = left === 0;
+        const btn = me.role === 'sales' ? (gone ? '<span class="badge">Sold out</span>' : '<button class="btn" style="padding:8px 10px;font-size:15px;width:auto" data-a="avsold" data-i="' + i + '">Sold</button>')
+          : me.role === 'icing' ? (sold ? '<button class="btn sec" style="padding:6px 10px;font-size:14px;width:auto" data-a="avundo" data-i="' + i + '">Undo</button>' : '') : '';
+        return '<tr' + (gone ? ' style="opacity:.45"' : '') + '><td class="n">' + esc(r[0]) + '<small>' + esc(r[1]) + ' · ' + esc(r[4]) + (sold ? ' · ' + sold + ' sold' : '') + '</small></td><td class="t">' + left + '</td><td style="font-size:15px">' + esc(AVAIL_SEC[r[3]] || r[3]) + '</td>' + (btn !== '' || me.role === 'icing' ? '<td>' + btn + '</td>' : '') + '</tr>'; }).join('') +
+      '<tr class="sum"><td class="n">Total</td><td class="t">' + tot + '</td><td></td>' + (me.role === 'sales' || me.role === 'icing' ? '<td></td>' : '') + '</tr></table></div><p class="muted">' + (me.role === 'sales' ? 'Press Sold when one cake is sold. ' : 'Undo takes back one wrong Sold press. ') + 'This list goes away after 27 December.</p>';
     return h;
   }
 
@@ -522,7 +561,7 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
   document.addEventListener('click', ev => {
     try { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) { }
     const b = ev.target.closest('[data-tab],[data-a],[data-pick]'); if (!b) return;
-    if (b.dataset.tab) { tab = b.dataset.tab; sheet = null; render(); window.scrollTo(0, 0); return; }
+    if (b.dataset.tab) { tab = b.dataset.tab; sheet = null; if (tab === 'avail' && !availPopped) { availPopped = true; availPopup(); } render(); window.scrollTo(0, 0); return; }
     if (b.dataset.pick === 'pdfday') { pdfDay = b.dataset.v; render(); return; }
     if (b.dataset.pick) {
       const d = sheet && sheet.d; if (!d) return;
@@ -603,6 +642,21 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
         orders.set(r.order.id, r.order); sheet = null; render(); toast('✓ Order saved'); poll();
       });
       return;
+    }
+    if (a === 'avsold') {
+      const r = AVAIL[Number(b.dataset.i)]; if (!r || availLeft(r) < 1) return;
+      sheet = { d: {}, html: () => '<h3>One cake sold?</h3><div class="confirm"><div class="big">' + esc(r[0]) + ' ' + esc(r[1]) + '</div>' + esc(AVAIL_SEC[r[3]] || r[3]) + ' · ' + esc(r[4]) + '<div style="margin-top:6px">Left ' + availLeft(r) + ' → <span class="big">' + (availLeft(r) - 1) + '</span></div></div><div class="err" id="ferr"></div><div class="row2"><button class="btn sec" data-a="close">Cancel</button><button class="btn" data-a="avsoldok" data-i="' + b.dataset.i + '">' + (busy ? 'Saving…' : 'Sold') + '</button></div>' };
+      render(); return;
+    }
+    if (a === 'avsoldok') {
+      const r = AVAIL[Number(b.dataset.i)]; if (!r) return;
+      run('tmp_stock_order_add', { p_pin: pin, p_kind: 'cake', p_flavour: r[0].slice(0, 60), p_size: /1\/2|500/.test(r[1]) ? '500 gm' : '1 Kg', p_qty: 1, p_weight: null, p_place: /icing/i.test(r[4]) ? 'vehicle' : 'store', p_due: new Date().toISOString(), p_customer: availKey(r).slice(0, 60) }, x => { orders.set(x.order.id, x.order); sheet = null; render(); toast('✓ 1 sold: ' + r[0]); poll(); });
+      return;
+    }
+    if (a === 'avundo') {
+      const r = AVAIL[Number(b.dataset.i)]; if (!r) return; const m = soldMarks(availKey(r)).pop(); if (!m) return;
+      sheet = { d: {}, html: () => '<h3>Take back one Sold?</h3><div class="confirm"><div class="big">' + esc(r[0]) + ' ' + esc(r[1]) + '</div>' + esc(AVAIL_SEC[r[3]] || r[3]) + '</div><div class="err" id="ferr"></div><div class="row2"><button class="btn sec" data-a="close">Cancel</button><button class="btn bad" data-a="doorder" data-id="' + m.id + '" data-st="deleted">Undo</button></div>' };
+      render(); return;
     }
     if (a === 'evdel') {
       const e = events.get(Number(b.dataset.id)); if (!e) return;
