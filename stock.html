@@ -167,6 +167,7 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
       if (newOnline && !firstLoad && me.role === 'icing') announce(newOnline.source);
       if (nowReady && !firstLoad && me.role === 'sales') { bell(); toast('🛵 Order is Ready'); }
       keepAwake();
+      if (firstLoad) setTimeout(ensureTokens, 500);
       firstLoad = false;
       if (tab === 'online' && !sheet) changed = true;
       rev = Math.max(rev, Number(d.rev) || 0);
@@ -262,7 +263,7 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
     return h;
   }
 
-  const isSoldMark = o => /^SOLD\|/.test(o.customer || '');
+  const isSoldMark = o => /^(SOLD|AVAIL)\|/.test(o.customer || '');
   function openOrders() { return Array.from(orders.values()).filter(o => o.status === 'open' && !isSoldMark(o)).sort((a, b) => Date.parse(a.due_at) - Date.parse(b.due_at)); }
   function orderWhat(o) { return o.kind === 'model' ? '🎂 Model cake ' + kg(o.weight_kg) + (o.flavour ? ' · ' + o.flavour : '') : (o.qty || 1) + ' × ' + cakeName(o.flavour, o.size); }
   function ordersTab() {
@@ -299,7 +300,25 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
   // A "Sold" press is saved as a hidden mark in the orders list (no new server table), so every phone sees the same count
   const availKey = r => 'SOLD|' + r[0] + '|' + r[1] + '|' + r[3] + '|' + r[4];
   function soldMarks(key) { return Array.from(orders.values()).filter(o => o.customer === key && o.status !== 'deleted').sort((a, b) => a.id - b.id); }
-  const availLeft = r => Math.max(0, r[2] - soldMarks(availKey(r)).length);
+  // Icing (D) lines: the Sales phone saves one hidden slip per cake once; Icing's −1 crosses one slip off (no new server rules needed)
+  const tokKey = r => 'AVAIL|' + r[0] + '|' + r[1] + '|' + r[3] + '|' + r[4];
+  const tokens = r => Array.from(orders.values()).filter(o => o.customer === tokKey(r));
+  const crossed = r => r[3] === 'D' ? tokens(r).filter(o => o.status === 'deleted').length : 0;
+  const availLeft = r => Math.max(0, r[2] - soldMarks(availKey(r)).length - crossed(r));
+  let tokBusy = false;
+  async function ensureTokens() {
+    if (tokBusy || !me || me.role !== 'sales' || !availOn()) return; tokBusy = true;
+    try {
+      for (const r of AVAIL) {
+        if (r[3] !== 'D') continue;
+        let need = r[2] - tokens(r).length;
+        while (need-- > 0) {
+          const x = await call('tmp_stock_order_add', { p_pin: pin, p_kind: 'cake', p_flavour: r[0].slice(0, 60), p_size: /1\/2|500/.test(r[1]) ? '500 gm' : '1 Kg', p_qty: 1, p_weight: null, p_place: 'vehicle', p_due: new Date().toISOString(), p_customer: tokKey(r).slice(0, 60) });
+          if (!x || !x.ok) throw new Error('x'); orders.set(x.order.id, x.order);
+        }
+      }
+    } catch (e) { } finally { tokBusy = false; }
+  }
   function availTab() {
     const q = availQ.trim().toLowerCase(), first = sellFirst();
     const list = AVAIL.filter(r => !q || r[0].toLowerCase().includes(q)).sort((a, b) => a[0].localeCompare(b[0], 'en', { sensitivity: 'base' }) || a[1].localeCompare(b[1]) || a[3].localeCompare(b[3]));
@@ -310,9 +329,9 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
     h += '<div class="card"><div class="place"><h2>Cake Availability</h2><span class="badge">' + tot + ' cakes</span></div>';
     if (!list.length) return h + '<p class="muted">Nothing matches.</p></div>';
     h += '<table><tr><th style="text-align:left">Cake</th><th>Left</th><th>Section</th>' + (me.role === 'sales' || me.role === 'icing' ? '<th></th>' : '') + '</tr>' +
-      list.map(r => { const i = AVAIL.indexOf(r), left = availLeft(r), sold = r[2] - left, gone = left === 0;
+      list.map(r => { const i = AVAIL.indexOf(r), left = availLeft(r), sold = r[2] - left, gone = left === 0, undoable = soldMarks(availKey(r)).length > 0;
         const btn = me.role === 'sales' ? (gone ? '<span class="badge">Sold out</span>' : '<button class="btn" style="padding:8px 10px;font-size:15px;width:auto" data-a="avsold" data-i="' + i + '">Sold</button>')
-          : me.role === 'icing' ? (gone ? '<span class="badge">Sold out</span> ' : (r[3] === 'D' ? '<button class="btn" style="padding:8px 10px;font-size:15px;width:auto" data-a="avsold" data-i="' + i + '">−1</button> ' : '')) + (sold ? '<button class="btn sec" style="padding:6px 10px;font-size:14px;width:auto;margin-top:4px" data-a="avundo" data-i="' + i + '">Undo</button>' : '') : '';
+          : me.role === 'icing' ? (gone ? '<span class="badge">Sold out</span> ' : (r[3] === 'D' ? '<button class="btn" style="padding:8px 10px;font-size:15px;width:auto" data-a="avminus" data-i="' + i + '">−1</button> ' : '')) + (undoable ? '<button class="btn sec" style="padding:6px 10px;font-size:14px;width:auto;margin-top:4px" data-a="avundo" data-i="' + i + '">Undo</button>' : '') : '';
         return '<tr' + (gone ? ' style="opacity:.45"' : '') + '><td class="n">' + esc(r[0]) + '<small>' + esc(r[1]) + ' · ' + esc(r[4]) + (sold ? ' · ' + sold + ' sold' : '') + '</small></td><td class="t">' + left + '</td><td style="font-size:15px">' + esc(AVAIL_SEC[r[3]] || r[3]) + '</td>' + (btn !== '' || me.role === 'icing' ? '<td>' + btn + '</td>' : '') + '</tr>'; }).join('') +
       '<tr class="sum"><td class="n">Total</td><td class="t">' + tot + '</td><td></td>' + (me.role === 'sales' || me.role === 'icing' ? '<td></td>' : '') + '</tr></table></div><p class="muted">' + (me.role === 'sales' ? 'Press Sold when one cake is sold. ' : 'Undo takes back one wrong Sold press. ') + 'This list goes away after 27 December.</p>';
     return h;
@@ -651,6 +670,18 @@ details summary{font-weight:700;color:var(--pri);padding:8px 0}
     if (a === 'avsoldok') {
       const r = AVAIL[Number(b.dataset.i)]; if (!r) return;
       run('tmp_stock_order_add', { p_pin: pin, p_kind: 'cake', p_flavour: r[0].slice(0, 60), p_size: /1\/2|500/.test(r[1]) ? '500 gm' : '1 Kg', p_qty: 1, p_weight: null, p_place: /icing/i.test(r[4]) ? 'vehicle' : 'store', p_due: new Date().toISOString(), p_customer: availKey(r).slice(0, 60) }, x => { orders.set(x.order.id, x.order); sheet = null; render(); toast('✓ 1 sold: ' + r[0]); poll(); });
+      return;
+    }
+    if (a === 'avminus') {
+      const r = AVAIL[Number(b.dataset.i)]; if (!r || availLeft(r) < 1) return;
+      sheet = { d: {}, html: () => '<h3>One cake given?</h3><div class="confirm"><div class="big">' + esc(r[0]) + ' ' + esc(r[1]) + '</div>' + esc(AVAIL_SEC[r[3]] || r[3]) + '<div style="margin-top:6px">Left ' + availLeft(r) + ' → <span class="big">' + (availLeft(r) - 1) + '</span></div></div><div class="err" id="ferr"></div><div class="row2"><button class="btn sec" data-a="close">Cancel</button><button class="btn" data-a="avminusok" data-i="' + b.dataset.i + '">' + (busy ? 'Saving…' : '−1') + '</button></div>' };
+      render(); return;
+    }
+    if (a === 'avminusok') {
+      const r = AVAIL[Number(b.dataset.i)]; if (!r) return;
+      const t = tokens(r).filter(o => o.status === 'open').sort((x, y) => x.id - y.id)[0];
+      if (!t) { setErr('Open "Available" on the Sales phone once, then try again.'); return; }
+      run('tmp_stock_order_done', { p_pin: pin, p_id: t.id, p_status: 'deleted' }, x => { orders.set(x.order.id, x.order); sheet = null; render(); toast('✓ 1 taken off: ' + r[0]); poll(); });
       return;
     }
     if (a === 'avundo') {
